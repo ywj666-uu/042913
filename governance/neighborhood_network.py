@@ -65,6 +65,8 @@ class Resident:
     location: Tuple[float, float] = field(default_factory=lambda: (0.0, 0.0))
     is_elderly_living_alone: bool = False
     special_needs: List[str] = field(default_factory=list)
+    supplies_owned: Dict[str, int] = field(default_factory=dict)
+    skill_categories: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -114,12 +116,30 @@ class NeighborhoodNetwork:
         "emergency": 80,
     }
     
+    SUPPLY_MATCH_WEIGHTS = {
+        "wind_protection": 25,
+        "dust_protection": 25,
+        "general_emergency": 10,
+    }
+    
+    SKILL_CATEGORY_WEIGHTS = {
+        "wind_related": 20,
+        "dust_related": 20,
+        "medical": 15,
+        "technical": 10,
+        "logistics": 12,
+    }
+    
     def __init__(self):
         self.config = NEIGHBORHOOD_NETWORK_CONFIG
         
         self.roles_config = self.config.get("roles", [])
         self.alert_levels_config = self.config.get("alert_levels", [])
         self.aid_types_config = self.config.get("mutual_aid_types", [])
+        
+        self.supply_categories = self.config.get("supply_categories", {})
+        self.skill_categories = self.config.get("skill_categories", {})
+        self.response_strategies = self.config.get("response_strategies", {})
         
         self._residents: Dict[str, Resident] = {}
         self._requests: Dict[str, AidRequest] = {}
@@ -145,14 +165,145 @@ class NeighborhoodNetwork:
     
     def _initialize_mock_data(self):
         mock_residents = [
-            {"id": "res_001", "name": "张三", "block": "A", "unit": "101", "skills": ["组织协调", "急救证书"], "roles": ["区块长", "医疗志愿者"], "location": (43.8800, 125.3500), "is_elderly_living_alone": False},
-            {"id": "res_002", "name": "李四", "block": "A", "unit": "201", "skills": ["物资管理"], "roles": ["物资管理员"], "location": (43.8801, 125.3502), "is_elderly_living_alone": False},
-            {"id": "res_003", "name": "王五", "block": "B", "unit": "102", "skills": ["通讯设备操作"], "roles": ["通讯联络员"], "location": (43.8805, 125.3510), "is_elderly_living_alone": False},
-            {"id": "res_004", "name": "赵六", "block": "B", "unit": "203", "skills": ["电子设备维护"], "roles": ["技术支持"], "location": (43.8806, 125.3511), "is_elderly_living_alone": False},
-            {"id": "res_005", "name": "钱七", "block": "A", "unit": "302", "skills": [], "roles": [], "location": (43.8802, 125.3503), "is_elderly_living_alone": False},
-            {"id": "res_006", "name": "孙八", "block": "C", "unit": "101", "skills": ["急救证书"], "roles": ["医疗志愿者"], "location": (43.8795, 125.3490), "is_elderly_living_alone": False},
-            {"id": "res_007", "name": "周大爷", "block": "A", "unit": "401", "skills": [], "roles": [], "location": (43.8803, 125.3505), "is_elderly_living_alone": True, "special_needs": ["mobility", "medication"]},
-            {"id": "res_008", "name": "吴奶奶", "block": "B", "unit": "301", "skills": [], "roles": [], "location": (43.8804, 125.3508), "is_elderly_living_alone": True, "special_needs": ["vision"]},
+            {
+                "id": "res_001", 
+                "name": "张三", 
+                "block": "A", 
+                "unit": "101", 
+                "skills": ["组织协调", "急救证书", "高空作业安全"], 
+                "roles": ["区块长", "医疗志愿者", "防风巡查员"],
+                "location": (43.8800, 125.3500), 
+                "is_elderly_living_alone": False,
+                "skill_categories": ["logistics", "medical", "wind_related"],
+                "supplies_owned": {
+                    "supply_wind_001": 5,
+                    "supply_wind_002": 3,
+                    "supply_wind_005": 2,
+                    "supply_dust_001": 10,
+                    "supply_gen_003": 1,
+                },
+            },
+            {
+                "id": "res_002", 
+                "name": "李四", 
+                "block": "A", 
+                "unit": "201", 
+                "skills": ["物资管理", "设施检查"], 
+                "roles": ["物资管理员", "防风巡查员"],
+                "location": (43.8801, 125.3502), 
+                "is_elderly_living_alone": False,
+                "skill_categories": ["logistics", "wind_related"],
+                "supplies_owned": {
+                    "supply_wind_001": 10,
+                    "supply_wind_003": 2,
+                    "supply_wind_004": 1,
+                    "supply_dust_001": 20,
+                    "supply_dust_003": 5,
+                    "supply_gen_001": 2,
+                    "supply_gen_002": 24,
+                },
+            },
+            {
+                "id": "res_003", 
+                "name": "王五", 
+                "block": "B", 
+                "unit": "102", 
+                "skills": ["通讯设备操作"], 
+                "roles": ["通讯联络员"],
+                "location": (43.8805, 125.3510), 
+                "is_elderly_living_alone": False,
+                "skill_categories": ["technical"],
+                "supplies_owned": {
+                    "supply_wind_001": 3,
+                    "supply_dust_002": 15,
+                    "supply_gen_004": 2,
+                },
+            },
+            {
+                "id": "res_004", 
+                "name": "赵六", 
+                "block": "B", 
+                "unit": "203", 
+                "skills": ["电子设备维护", "防风加固"], 
+                "roles": ["技术支持"],
+                "location": (43.8806, 125.3511), 
+                "is_elderly_living_alone": False,
+                "skill_categories": ["technical", "wind_related"],
+                "supplies_owned": {
+                    "supply_wind_004": 2,
+                    "supply_wind_005": 1,
+                    "supply_dust_004": 3,
+                    "supply_dust_005": 1,
+                    "supply_gen_003": 1,
+                },
+            },
+            {
+                "id": "res_005", 
+                "name": "钱七", 
+                "block": "A", 
+                "unit": "302", 
+                "skills": ["空气净化"], 
+                "roles": [],
+                "location": (43.8802, 125.3503), 
+                "is_elderly_living_alone": False,
+                "skill_categories": ["dust_related"],
+                "supplies_owned": {
+                    "supply_wind_001": 2,
+                    "supply_dust_001": 8,
+                    "supply_dust_002": 10,
+                    "supply_dust_005": 1,
+                },
+            },
+            {
+                "id": "res_006", 
+                "name": "孙八", 
+                "block": "C", 
+                "unit": "101", 
+                "skills": ["急救证书", "呼吸道防护"], 
+                "roles": ["医疗志愿者"],
+                "location": (43.8795, 125.3490), 
+                "is_elderly_living_alone": False,
+                "skill_categories": ["medical", "dust_related"],
+                "supplies_owned": {
+                    "supply_wind_002": 4,
+                    "supply_wind_003": 1,
+                    "supply_dust_001": 15,
+                    "supply_dust_003": 3,
+                    "supply_gen_003": 2,
+                },
+            },
+            {
+                "id": "res_007", 
+                "name": "周大爷", 
+                "block": "A", 
+                "unit": "401", 
+                "skills": [], 
+                "roles": [],
+                "location": (43.8803, 125.3505), 
+                "is_elderly_living_alone": True, 
+                "special_needs": ["mobility", "medication"],
+                "skill_categories": [],
+                "supplies_owned": {
+                    "supply_dust_002": 5,
+                    "supply_gen_002": 6,
+                },
+            },
+            {
+                "id": "res_008", 
+                "name": "吴奶奶", 
+                "block": "B", 
+                "unit": "301", 
+                "skills": [], 
+                "roles": [],
+                "location": (43.8804, 125.3508), 
+                "is_elderly_living_alone": True, 
+                "special_needs": ["vision"],
+                "skill_categories": [],
+                "supplies_owned": {
+                    "supply_wind_001": 3,
+                    "supply_dust_001": 4,
+                },
+            },
         ]
         
         for data in mock_residents:
@@ -166,6 +317,8 @@ class NeighborhoodNetwork:
                 location=data.get("location", (0.0, 0.0)),
                 is_elderly_living_alone=data.get("is_elderly_living_alone", False),
                 special_needs=data.get("special_needs", []),
+                supplies_owned=data.get("supplies_owned", {}),
+                skill_categories=data.get("skill_categories", []),
             )
         
         teams = [
@@ -173,6 +326,7 @@ class NeighborhoodNetwork:
             {"id": "team_002", "name": "医疗支援队", "type": "medical", "leader": "res_001", "members": ["res_001", "res_006"]},
             {"id": "team_003", "name": "技术支援队", "type": "technical", "leader": "res_004", "members": ["res_003", "res_004"]},
             {"id": "team_004", "name": "独居老人探访队", "type": "elderly_care", "leader": "res_002", "members": ["res_002", "res_005", "res_006"]},
+            {"id": "team_005", "name": "防风巡查队", "type": "wind_inspection", "leader": "res_002", "members": ["res_001", "res_002", "res_004"]},
         ]
         
         for team_data in teams:
@@ -295,36 +449,49 @@ class NeighborhoodNetwork:
         
         is_high_wind = env_data.wind_level >= self.WIND_LEVEL_THRESHOLD
         is_high_aqi = env_data.aqi >= self.AQI_THRESHOLD
-        should_activate_shelter = is_high_wind or is_high_aqi
+        should_activate = is_high_wind or is_high_aqi
         
-        previous_shelter = (
+        was_in_emergency = (
             self._current_mode == OperatingMode.DUST_SHELTER
             or self._current_mode == OperatingMode.HIGH_WIND
         )
         
         mode_change_result = None
+        vertical_response = {
+            "is_high_wind": is_high_wind,
+            "is_high_aqi": is_high_aqi,
+            "strategy_applied": None,
+        }
         
-        if should_activate_shelter and not previous_shelter:
+        if should_activate and not was_in_emergency:
             if is_high_wind and is_high_aqi:
-                mode_change_result = self.activate_dust_shelter_mode(
+                strategy_key = "combined"
+                vertical_response["strategy_applied"] = "大风沙尘复合策略"
+                mode_change_result = self._activate_combined_strategy(
                     reason=f"环境物联网检测：风力{env_data.wind_level}级，AQI={env_data.aqi}",
-                    trigger_type="both"
+                    wind_level=env_data.wind_level,
+                    aqi=env_data.aqi
                 )
             elif is_high_wind:
-                mode_change_result = self.activate_dust_shelter_mode(
+                strategy_key = "high_wind_only"
+                vertical_response["strategy_applied"] = "大风应急策略"
+                mode_change_result = self._activate_high_wind_strategy(
                     reason=f"环境物联网检测：瞬时风力{env_data.wind_level}级超过阈值",
-                    trigger_type="wind"
+                    wind_level=env_data.wind_level
                 )
             else:
-                mode_change_result = self.activate_dust_shelter_mode(
+                strategy_key = "dust_only"
+                vertical_response["strategy_applied"] = "沙尘庇护策略"
+                mode_change_result = self._activate_dust_strategy(
                     reason=f"环境物联网检测：AQI={env_data.aqi}超过阈值",
-                    trigger_type="aqi"
+                    aqi=env_data.aqi
                 )
         
-        elif not should_activate_shelter and previous_shelter:
-            mode_change_result = self.deactivate_dust_shelter_mode(
+        elif not should_activate and was_in_emergency:
+            mode_change_result = self._deactivate_all_strategies(
                 reason=f"环境恢复正常：风力{env_data.wind_level}级，AQI={env_data.aqi}"
             )
+            vertical_response["strategy_applied"] = "恢复正常模式"
         
         return {
             "success": True,
@@ -345,8 +512,9 @@ class NeighborhoodNetwork:
                 "aqi_threshold": self.AQI_THRESHOLD,
                 "is_high_wind": is_high_wind,
                 "is_high_aqi": is_high_aqi,
-                "should_activate_shelter": should_activate_shelter,
+                "should_activate": should_activate,
             },
+            "vertical_response_matrix": vertical_response,
             "mode_change": mode_change_result,
             "previous_data": {
                 "wind_level": old_data.wind_level if old_data else None,
@@ -354,23 +522,18 @@ class NeighborhoodNetwork:
             } if old_data else None,
         }
     
-    def activate_dust_shelter_mode(
+    def _activate_high_wind_strategy(
         self,
         reason: str,
-        trigger_type: str = "automatic"
+        wind_level: int
     ) -> Dict[str, Any]:
+        strategy_config = self.response_strategies.get("high_wind_only", {})
+        
         old_mode = self._current_mode
         old_alert_level = self._current_alert_level
         
-        if trigger_type == "wind":
-            self._current_mode = OperatingMode.HIGH_WIND
-            mode_name = "大风应急模式"
-        elif trigger_type == "aqi":
-            self._current_mode = OperatingMode.DUST_SHELTER
-            mode_name = "沙尘庇护模式"
-        else:
-            self._current_mode = OperatingMode.DUST_SHELTER
-            mode_name = "沙尘庇护模式"
+        self._current_mode = OperatingMode.HIGH_WIND
+        mode_name = "大风应急模式"
         
         mode_record = {
             "id": str(uuid.uuid4()),
@@ -378,47 +541,225 @@ class NeighborhoodNetwork:
             "old_mode": old_mode.value,
             "new_mode": self._current_mode.value,
             "reason": reason,
-            "trigger_type": trigger_type,
+            "strategy_type": "high_wind_only",
+            "wind_level": wind_level,
         }
         self._mode_history.append(mode_record)
         
+        alert_level = strategy_config.get("alert_level", 2)
         self.set_alert_level(
-            level=AlertLevel.ALERT.value,
+            level=alert_level,
             reason=reason,
-            triggered_by="aiot_environmental_sensor"
+            triggered_by="aiot_wind_sensor"
         )
         
-        self._restrict_pending_requests()
+        restricted_types = strategy_config.get("restricted_types", [])
+        priority_types = strategy_config.get("priority_types", [])
+        priority_supplies = strategy_config.get("priority_supplies", [])
+        priority_skills = strategy_config.get("priority_skills", [])
+        special_tasks = strategy_config.get("special_tasks", [])
+        
+        self._restrict_requests_by_types(restricted_types, "大风天气限制高空作业类活动")
         
         priority_residents = self._identify_priority_residents()
+        
+        eligible_helpers = self._find_helpers_by_skills_and_supplies(
+            priority_skills, priority_supplies
+        )
         
         return {
             "success": True,
             "timestamp": datetime.now().isoformat(),
+            "strategy": "high_wind_only",
+            "strategy_name": "大风应急策略",
             "mode_info": {
                 "old_mode": old_mode.value,
                 "new_mode": self._current_mode.value,
                 "mode_name": mode_name,
                 "reason": reason,
-                "trigger_type": trigger_type,
+                "wind_level": wind_level,
             },
             "alert_level": {
                 "old_level": old_alert_level.value,
                 "new_level": self._current_alert_level.value,
             },
-            "priority_aid_types": list(self.PRIORITY_AID_TYPES),
-            "restricted_aid_types": list(self.RESTRICTED_AID_TYPES),
+            "priority_config": {
+                "priority_types": priority_types,
+                "restricted_types": restricted_types,
+                "priority_supplies": priority_supplies,
+                "priority_skills": priority_skills,
+            },
+            "special_tasks": special_tasks,
             "priority_residents": priority_residents,
-            "actions_required": [
-                "优先推送物资互助（口罩/食物）请求",
-                "优先推送独居老人探访请求",
-                "限制非紧急户外互助行为",
-                "通知响应队集结待命",
-                "监测独居老人状态",
+            "eligible_helpers": eligible_helpers,
+            "strategy_description": [
+                "【大风模式】重点限制高空作业类互助",
+                "【大风模式】增加'防坠物巡查'任务",
+                "【大风模式】优先匹配持有抗风物资（防风口罩、护目镜、安全绳、头盔）的居民",
+                "【大风模式】优先匹配具备防风技能（高空作业安全、设施检查、防坠物处理）的居民",
             ],
         }
     
-    def deactivate_dust_shelter_mode(self, reason: str) -> Dict[str, Any]:
+    def _activate_dust_strategy(
+        self,
+        reason: str,
+        aqi: float
+    ) -> Dict[str, Any]:
+        strategy_config = self.response_strategies.get("dust_only", {})
+        
+        old_mode = self._current_mode
+        old_alert_level = self._current_alert_level
+        
+        self._current_mode = OperatingMode.DUST_SHELTER
+        mode_name = "沙尘庇护模式"
+        
+        mode_record = {
+            "id": str(uuid.uuid4()),
+            "timestamp": datetime.now().isoformat(),
+            "old_mode": old_mode.value,
+            "new_mode": self._current_mode.value,
+            "reason": reason,
+            "strategy_type": "dust_only",
+            "aqi": aqi,
+        }
+        self._mode_history.append(mode_record)
+        
+        alert_level = strategy_config.get("alert_level", 2)
+        self.set_alert_level(
+            level=alert_level,
+            reason=reason,
+            triggered_by="aiot_aqi_sensor"
+        )
+        
+        restricted_types = strategy_config.get("restricted_types", [])
+        priority_types = strategy_config.get("priority_types", [])
+        priority_supplies = strategy_config.get("priority_supplies", [])
+        priority_skills = strategy_config.get("priority_skills", [])
+        special_tasks = strategy_config.get("special_tasks", [])
+        
+        self._restrict_requests_by_types(restricted_types, "沙尘天气限制非必要户外活动")
+        
+        priority_residents = self._identify_priority_residents()
+        
+        eligible_helpers = self._find_helpers_by_skills_and_supplies(
+            priority_skills, priority_supplies
+        )
+        
+        return {
+            "success": True,
+            "timestamp": datetime.now().isoformat(),
+            "strategy": "dust_only",
+            "strategy_name": "沙尘庇护策略",
+            "mode_info": {
+                "old_mode": old_mode.value,
+                "new_mode": self._current_mode.value,
+                "mode_name": mode_name,
+                "reason": reason,
+                "aqi": aqi,
+            },
+            "alert_level": {
+                "old_level": old_alert_level.value,
+                "new_level": self._current_alert_level.value,
+            },
+            "priority_config": {
+                "priority_types": priority_types,
+                "restricted_types": restricted_types,
+                "priority_supplies": priority_supplies,
+                "priority_skills": priority_skills,
+            },
+            "special_tasks": special_tasks,
+            "priority_residents": priority_residents,
+            "eligible_helpers": eligible_helpers,
+            "strategy_description": [
+                "【沙尘模式】重点推送'紧闭门窗'提示与物资配送",
+                "【沙尘模式】优先匹配持有防尘物资（N95口罩、医用外科口罩、防尘面罩、净化器滤芯）的居民",
+                "【沙尘模式】优先匹配具备防尘技能（空气净化、呼吸道防护、密闭空间防护）的居民",
+            ],
+        }
+    
+    def _activate_combined_strategy(
+        self,
+        reason: str,
+        wind_level: int,
+        aqi: float
+    ) -> Dict[str, Any]:
+        strategy_config = self.response_strategies.get("combined", {})
+        
+        old_mode = self._current_mode
+        old_alert_level = self._current_alert_level
+        
+        self._current_mode = OperatingMode.DUST_SHELTER
+        mode_name = "大风沙尘复合模式"
+        
+        mode_record = {
+            "id": str(uuid.uuid4()),
+            "timestamp": datetime.now().isoformat(),
+            "old_mode": old_mode.value,
+            "new_mode": self._current_mode.value,
+            "reason": reason,
+            "strategy_type": "combined",
+            "wind_level": wind_level,
+            "aqi": aqi,
+        }
+        self._mode_history.append(mode_record)
+        
+        alert_level = strategy_config.get("alert_level", 3)
+        self.set_alert_level(
+            level=alert_level,
+            reason=reason,
+            triggered_by="aiot_combined_sensor"
+        )
+        
+        restricted_types = strategy_config.get("restricted_types", [])
+        priority_types = strategy_config.get("priority_types", [])
+        priority_supplies = strategy_config.get("priority_supplies", [])
+        priority_skills = strategy_config.get("priority_skills", [])
+        special_tasks = strategy_config.get("special_tasks", [])
+        
+        self._restrict_requests_by_types(restricted_types, "大风沙尘复合天气限制户外活动")
+        
+        priority_residents = self._identify_priority_residents()
+        
+        eligible_helpers = self._find_helpers_by_skills_and_supplies(
+            priority_skills, priority_supplies
+        )
+        
+        return {
+            "success": True,
+            "timestamp": datetime.now().isoformat(),
+            "strategy": "combined",
+            "strategy_name": "大风沙尘复合策略",
+            "mode_info": {
+                "old_mode": old_mode.value,
+                "new_mode": self._current_mode.value,
+                "mode_name": mode_name,
+                "reason": reason,
+                "wind_level": wind_level,
+                "aqi": aqi,
+            },
+            "alert_level": {
+                "old_level": old_alert_level.value,
+                "new_level": self._current_alert_level.value,
+            },
+            "priority_config": {
+                "priority_types": priority_types,
+                "restricted_types": restricted_types,
+                "priority_supplies": priority_supplies,
+                "priority_skills": priority_skills,
+            },
+            "special_tasks": special_tasks,
+            "priority_residents": priority_residents,
+            "eligible_helpers": eligible_helpers,
+            "strategy_description": [
+                "【复合模式】同时激活大风+沙尘双重防护",
+                "【复合模式】限制高空作业、交通协助、户外作业",
+                "【复合模式】优先防坠物巡查+紧闭门窗提示",
+                "【复合模式】警报级别提升至最高（紧急）",
+                "【复合模式】匹配兼具防风+防尘物资和技能的居民",
+            ],
+        }
+    
+    def _deactivate_all_strategies(self, reason: str) -> Dict[str, Any]:
         old_mode = self._current_mode
         self._current_mode = OperatingMode.NORMAL
         
@@ -435,7 +776,7 @@ class NeighborhoodNetwork:
         self.set_alert_level(
             level=AlertLevel.NORMAL.value,
             reason=reason,
-            triggered_by="aiot_environmental_sensor"
+            triggered_by="aiot_recovery"
         )
         
         return {
@@ -448,11 +789,124 @@ class NeighborhoodNetwork:
             },
             "recovery_actions": [
                 "恢复正常互助请求处理",
-                "解除非紧急户外活动限制",
+                "解除户外活动限制",
                 "记录本次应急响应数据",
                 "生成响应总结报告",
+                "评估物资消耗情况",
             ],
         }
+    
+    def _restrict_requests_by_types(self, restricted_types: List[str], reason: str):
+        for request in self._requests.values():
+            if request.status == RequestStatus.PENDING:
+                aid_type_name = self._get_aid_type_name(request.aid_type)
+                if aid_type_name in restricted_types:
+                    request.status = RequestStatus.RESTRICTED
+                    request.metadata["restriction_reason"] = reason
+                    request.metadata["restricted_at"] = datetime.now().isoformat()
+    
+    def _find_helpers_by_skills_and_supplies(
+        self,
+        priority_skills: List[str],
+        priority_supplies: List[str]
+    ) -> List[Dict]:
+        helpers = []
+        
+        supply_id_to_name = {}
+        for cat_name, cat_data in self.supply_categories.items():
+            for item in cat_data.get("items", []):
+                supply_id_to_name[item["id"]] = item["name"]
+        
+        for resident in self._residents.values():
+            if not resident.is_available:
+                continue
+            
+            matched_skills = []
+            for skill in resident.skills:
+                if skill in priority_skills:
+                    matched_skills.append(skill)
+            
+            matched_supplies = []
+            matched_supply_ids = []
+            for supply_id, count in resident.supplies_owned.items():
+                supply_name = supply_id_to_name.get(supply_id, supply_id)
+                if supply_name in priority_supplies and count > 0:
+                    matched_supplies.append({"name": supply_name, "count": count, "id": supply_id})
+                    matched_supply_ids.append(supply_id)
+            
+            if matched_skills or matched_supplies:
+                helpers.append({
+                    "resident_id": resident.id,
+                    "name": resident.name,
+                    "block": resident.block,
+                    "unit": resident.unit,
+                    "location": resident.location,
+                    "matched_skills": matched_skills,
+                    "matched_supplies": matched_supplies,
+                    "skill_count": len(matched_skills),
+                    "supply_count": len(matched_supplies),
+                    "response_count": resident.response_count,
+                })
+        
+        return sorted(helpers, key=lambda x: (x["skill_count"] + x["supply_count"]), reverse=True)
+    
+    def get_current_strategy(self) -> Dict[str, Any]:
+        if self._current_mode == OperatingMode.HIGH_WIND:
+            strategy_config = self.response_strategies.get("high_wind_only", {})
+            return {
+                "timestamp": datetime.now().isoformat(),
+                "active_strategy": "high_wind_only",
+                "strategy_name": "大风应急策略",
+                "mode": self._current_mode.value,
+                "config": strategy_config,
+                "description": [
+                    "【大风模式】重点限制高空作业类互助",
+                    "【大风模式】增加'防坠物巡查'任务",
+                    "【大风模式】优先匹配抗风物资和防风技能",
+                ],
+            }
+        elif self._current_mode == OperatingMode.DUST_SHELTER:
+            if self._environmental_data:
+                is_high_wind = self._environmental_data.wind_level >= self.WIND_LEVEL_THRESHOLD
+                is_high_aqi = self._environmental_data.aqi >= self.AQI_THRESHOLD
+                if is_high_wind and is_high_aqi:
+                    strategy_config = self.response_strategies.get("combined", {})
+                    return {
+                        "timestamp": datetime.now().isoformat(),
+                        "active_strategy": "combined",
+                        "strategy_name": "大风沙尘复合策略",
+                        "mode": self._current_mode.value,
+                        "config": strategy_config,
+                        "description": [
+                            "【复合模式】同时激活大风+沙尘双重防护",
+                            "【复合模式】警报级别最高",
+                        ],
+                    }
+            
+            strategy_config = self.response_strategies.get("dust_only", {})
+            return {
+                "timestamp": datetime.now().isoformat(),
+                "active_strategy": "dust_only",
+                "strategy_name": "沙尘庇护策略",
+                "mode": self._current_mode.value,
+                "config": strategy_config,
+                "description": [
+                    "【沙尘模式】重点推送'紧闭门窗'提示与物资配送",
+                    "【沙尘模式】优先匹配防尘物资和技能",
+                ],
+            }
+        else:
+            return {
+                "timestamp": datetime.now().isoformat(),
+                "active_strategy": "normal",
+                "strategy_name": "正常模式",
+                "mode": self._current_mode.value,
+                "config": {},
+                "description": [
+                    "系统处于正常运行状态",
+                    "所有互助类型均可用",
+                ],
+            }
     
     def get_current_mode(self) -> Dict[str, Any]:
         mode_names = {
@@ -743,6 +1197,43 @@ class NeighborhoodNetwork:
         score = 0.0
         is_emergency_mode = self._current_mode != OperatingMode.NORMAL
         
+        supply_id_to_name = {}
+        supply_id_to_category = {}
+        for cat_name, cat_data in self.supply_categories.items():
+            for item in cat_data.get("items", []):
+                supply_id_to_name[item["id"]] = item["name"]
+                supply_id_to_category[item["id"]] = cat_name
+        
+        if is_emergency_mode:
+            if self._current_mode == OperatingMode.HIGH_WIND:
+                priority_supply_categories = ["wind_protection"]
+                priority_skill_categories = ["wind_related"]
+                mode_name = "大风模式"
+            elif self._current_mode == OperatingMode.DUST_SHELTER:
+                if self._environmental_data:
+                    is_high_wind = self._environmental_data.wind_level >= self.WIND_LEVEL_THRESHOLD
+                    is_high_aqi = self._environmental_data.aqi >= self.AQI_THRESHOLD
+                    if is_high_wind and is_high_aqi:
+                        priority_supply_categories = ["wind_protection", "dust_protection"]
+                        priority_skill_categories = ["wind_related", "dust_related"]
+                        mode_name = "复合模式"
+                    else:
+                        priority_supply_categories = ["dust_protection"]
+                        priority_skill_categories = ["dust_related"]
+                        mode_name = "沙尘模式"
+                else:
+                    priority_supply_categories = ["dust_protection"]
+                    priority_skill_categories = ["dust_related"]
+                    mode_name = "沙尘模式"
+            else:
+                priority_supply_categories = ["general_emergency"]
+                priority_skill_categories = []
+                mode_name = "其他应急模式"
+        else:
+            priority_supply_categories = ["general_emergency"]
+            priority_skill_categories = []
+            mode_name = "正常模式"
+        
         if requester_location and any(requester_location):
             distance = self.calculate_distance(helper.location, requester_location)
             
@@ -772,6 +1263,31 @@ class NeighborhoodNetwork:
         else:
             if helper.roles:
                 score += len(helper.roles) * 10
+        
+        for skill_cat in priority_skill_categories:
+            cat_skills = self.skill_categories.get(skill_cat, [])
+            matched_skills = [s for s in helper.skills if s in cat_skills]
+            if matched_skills:
+                weight = self.SKILL_CATEGORY_WEIGHTS.get(skill_cat, 10)
+                score += weight
+                for skill in matched_skills:
+                    score += 5
+        
+        for supply_cat in priority_supply_categories:
+            cat_supply_ids = [
+                item["id"] 
+                for item in self.supply_categories.get(supply_cat, {}).get("items", [])
+            ]
+            matched_supplies = [
+                (sid, count) 
+                for sid, count in helper.supplies_owned.items() 
+                if sid in cat_supply_ids and count > 0
+            ]
+            if matched_supplies:
+                weight = self.SUPPLY_MATCH_WEIGHTS.get(supply_cat, 10)
+                score += weight
+                total_count = sum(count for _, count in matched_supplies)
+                score += min(total_count * 2, 15)
         
         score += helper.response_count * (3 if is_emergency_mode else 2)
         
