@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>城市绿肺 - 社区碳汇实时监测系统</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+</head>
+<body>
+    <div class="loading-overlay" id="loading-overlay">
+        <div class="loading-spinner"></div>
+        <div class="loading-text">系统初始化中...</div>
+    </div>
+
+    <div class="container">
+        <header class="header">
+            <h1>城市绿肺 - 社区碳汇实时监测系统</h1>
+            <p class="subtitle">基于计算机视觉的智能碳汇监测与环保激励平台</p>
+            <div class="time-display" id="time-display">--:--:--</div>
+        </header>
+
+        <div class="main-grid">
+            <div class="left-column">
+                <div class="panel">
+                    <h2 class="panel-title">碳汇状态概览</h2>
+                    
+                    <div class="status-panel" id="status-panel">
+                        <div class="status-label">当前净碳汇</div>
+                        <div class="status-value" id="status-value">+0.0 kg/h</div>
+                        <div class="status-label">状态: <span class="status-level" id="status-level">计算中</span></div>
+                    </div>
+
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <div class="stat-icon">🌳</div>
+                            <div class="stat-value" id="absorption-value">0.0</div>
+                            <div class="stat-unit">kg/h</div>
+                            <div class="stat-label">碳吸收量</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon">🚗</div>
+                            <div class="stat-value" id="emission-value">0.0</div>
+                            <div class="stat-unit">kg/h</div>
+                            <div class="stat-label">碳排放量</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon">👥</div>
+                            <div class="stat-value" id="person-value">0</div>
+                            <div class="stat-unit">人</div>
+                            <div class="stat-label">当前人数</div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-icon">🚙</div>
+                            <div class="stat-value" id="car-value">0</div>
+                            <div class="stat-unit">辆</div>
+                            <div class="stat-label">当前车辆</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <h2 class="panel-title">今日环保挑战</h2>
+                    <div class="daily-challenge">
+                        <h3 class="challenge-title">🏆 今日挑战</h3>
+                        <p class="challenge-desc">今天选择公共交通、骑行或步行出行，完全不使用私家车。</p>
+                        <div class="challenge-reward">
+                            <span class="reward-points">奖励: 50 积分</span>
+                            <span class="difficulty">难度: 中等</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="center-panel">
+                <div class="panel">
+                    <h2 class="panel-title">社区数字孪生地图</h2>
+                    <div class="map-container">
+                        <div class="map-visualization">
+                            <div class="camera-markers" id="camera-markers">
+                            </div>
+                            <div class="map-placeholder" id="map-placeholder">
+                                <div style="font-size: 3rem; margin-bottom: 20px;">🗺️</div>
+                                <div style="color: #00d4ff; font-size: 1.1rem;">社区数字孪生地图</div>
+                                <div style="color: #8aa4c4; font-size: 0.9rem; margin-top: 10px;">
+                                    实时监控区域: 中心花园、社区入口、停车场、健身区、儿童游乐区、商业街
+                                </div>
+                                <div style="margin-top: 20px; display: flex; gap: 20px; flex-wrap: wrap; justify-content: center;">
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        <div style="width: 10px; height: 10px; background: #00d4ff; border-radius: 50%;"></div>
+                                        <span style="font-size: 0.85rem; color: #8aa4c4;">摄像头位置</span>
+                                    </div>
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        <div style="width: 10px; height: 10px; background: #00ff88; border-radius: 50%;"></div>
+                                        <span style="font-size: 0.85rem; color: #8aa4c4;">绿色区域</span>
+                                    </div>
+                                    <div style="display: flex; align-items: center; gap: 8px;">
+                                        <div style="width: 10px; height: 10px; background: #ff6b6b; border-radius: 50%;"></div>
+                                        <span style="font-size: 0.85rem; color: #8aa4c4;">高排放区</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="chart-row">
+                    <div class="panel">
+                        <h3 class="chart-title">📊 24小时碳排放/吸收趋势</h3>
+                        <div class="chart-container">
+                            <div class="chart-visual" id="emission-chart">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="panel">
+                        <h3 class="chart-title">📈 24小时净碳汇趋势</h3>
+                        <div class="chart-container">
+                            <div class="chart-visual" id="net-carbon-chart">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="right-column">
+                <div class="panel">
+                    <h2 class="panel-title">🌤️ 实时气象数据</h2>
+                    <div class="weather-panel">
+                        <div class="weather-info">
+                            <div class="weather-icon">⛅</div>
+                            <div class="weather-details">
+                                <div class="weather-temp">24.5°C</div>
+                                <div class="weather-desc">多云</div>
+                            </div>
+                        </div>
+                        <div class="weather-stats">
+                            <div class="weather-stat">
+                                <div class="weather-stat-value">58%</div>
+                                <div class="weather-stat-label">相对湿度</div>
+                            </div>
+                            <div class="weather-stat">
+                                <div class="weather-stat-value">3.2 m/s</div>
+                                <div class="weather-stat-label">风速</div>
+                            </div>
+                            <div class="weather-stat">
+                                <div class="weather-stat-value">75%</div>
+                                <div class="weather-stat-label">日照强度</div>
+                            </div>
+                            <div class="weather-stat">
+                                <div class="weather-stat-value">65 (良)</div>
+                                <div class="weather-stat-label">空气质量</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <h2 class="panel-title">💡 环保行为建议</h2>
+                    <div class="recommendation-list" id="recommendation-list">
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <footer class="footer">
+            <div class="live-indicator">
+                <div class="live-dot"></div>
+                <span style="color: #00ff88; font-size: 0.9rem;">实时数据更新中</span>
+            </div>
+            <p>© 2024 城市绿肺 - 社区碳汇实时监测系统 | 助力智慧城市建设</p>
+        </footer>
+    </div>
+
+    <script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+</body>
+</html>
