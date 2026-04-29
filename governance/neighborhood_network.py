@@ -1,11 +1,12 @@
 from datetime import datetime, timedelta
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 from dataclasses import dataclass, field
 from enum import Enum
 import sys
 import os
 import uuid
 import random
+import math
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from config import NEIGHBORHOOD_NETWORK_CONFIG
@@ -18,11 +19,34 @@ class AlertLevel(Enum):
     EMERGENCY = 3
 
 
+class OperatingMode(Enum):
+    NORMAL = "normal"
+    DUST_SHELTER = "dust_shelter"
+    COLD_SNAP = "cold_snap"
+    HIGH_WIND = "high_wind"
+
+
 class RequestStatus(Enum):
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
+    RESTRICTED = "restricted"
+
+
+@dataclass
+class EnvironmentalData:
+    timestamp: str
+    wind_speed: float = 0.0
+    wind_direction: str = "N"
+    wind_level: int = 0
+    aqi: float = 50.0
+    pm25: float = 0.0
+    pm10: float = 0.0
+    temperature: float = 20.0
+    humidity: float = 50.0
+    source: str = "sensor"
+    confidence: float = 1.0
 
 
 @dataclass
@@ -38,6 +62,9 @@ class Resident:
     join_date: str = field(default_factory=lambda: datetime.now().isoformat())
     response_count: int = 0
     help_received_count: int = 0
+    location: Tuple[float, float] = field(default_factory=lambda: (0.0, 0.0))
+    is_elderly_living_alone: bool = False
+    special_needs: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -70,6 +97,23 @@ class ResponseTeam:
 
 
 class NeighborhoodNetwork:
+    WIND_LEVEL_THRESHOLD = 5
+    AQI_THRESHOLD = 150
+    
+    PRIORITY_AID_TYPES = {
+        "物资共享",
+        "陪伴照顾",
+    }
+    
+    RESTRICTED_AID_TYPES = {
+        "交通协助",
+    }
+    
+    LOCATION_WEIGHTS = {
+        "normal": 50,
+        "emergency": 80,
+    }
+    
     def __init__(self):
         self.config = NEIGHBORHOOD_NETWORK_CONFIG
         
@@ -84,16 +128,31 @@ class NeighborhoodNetwork:
         self._current_alert_level: AlertLevel = AlertLevel.NORMAL
         self._alert_history: List[Dict] = []
         
+        self._current_mode: OperatingMode = OperatingMode.NORMAL
+        self._mode_history: List[Dict] = []
+        
+        self._environmental_data: Optional[EnvironmentalData] = None
+        self._environmental_history: List[EnvironmentalData] = []
+        
+        self._block_coordinates: Dict[str, Tuple[float, float]] = {
+            "A": (43.8800, 125.3500),
+            "B": (43.8805, 125.3510),
+            "C": (43.8795, 125.3490),
+            "D": (43.8790, 125.3515),
+        }
+        
         self._initialize_mock_data()
     
     def _initialize_mock_data(self):
         mock_residents = [
-            {"id": "res_001", "name": "张三", "block": "A", "unit": "101", "skills": ["组织协调", "急救证书"], "roles": ["区块长", "医疗志愿者"]},
-            {"id": "res_002", "name": "李四", "block": "A", "unit": "201", "skills": ["物资管理"], "roles": ["物资管理员"]},
-            {"id": "res_003", "name": "王五", "block": "B", "unit": "102", "skills": ["通讯设备操作"], "roles": ["通讯联络员"]},
-            {"id": "res_004", "name": "赵六", "block": "B", "unit": "203", "skills": ["电子设备维护"], "roles": ["技术支持"]},
-            {"id": "res_005", "name": "钱七", "block": "A", "unit": "302", "skills": [], "roles": []},
-            {"id": "res_006", "name": "孙八", "block": "C", "unit": "101", "skills": ["急救证书"], "roles": ["医疗志愿者"]},
+            {"id": "res_001", "name": "张三", "block": "A", "unit": "101", "skills": ["组织协调", "急救证书"], "roles": ["区块长", "医疗志愿者"], "location": (43.8800, 125.3500), "is_elderly_living_alone": False},
+            {"id": "res_002", "name": "李四", "block": "A", "unit": "201", "skills": ["物资管理"], "roles": ["物资管理员"], "location": (43.8801, 125.3502), "is_elderly_living_alone": False},
+            {"id": "res_003", "name": "王五", "block": "B", "unit": "102", "skills": ["通讯设备操作"], "roles": ["通讯联络员"], "location": (43.8805, 125.3510), "is_elderly_living_alone": False},
+            {"id": "res_004", "name": "赵六", "block": "B", "unit": "203", "skills": ["电子设备维护"], "roles": ["技术支持"], "location": (43.8806, 125.3511), "is_elderly_living_alone": False},
+            {"id": "res_005", "name": "钱七", "block": "A", "unit": "302", "skills": [], "roles": [], "location": (43.8802, 125.3503), "is_elderly_living_alone": False},
+            {"id": "res_006", "name": "孙八", "block": "C", "unit": "101", "skills": ["急救证书"], "roles": ["医疗志愿者"], "location": (43.8795, 125.3490), "is_elderly_living_alone": False},
+            {"id": "res_007", "name": "周大爷", "block": "A", "unit": "401", "skills": [], "roles": [], "location": (43.8803, 125.3505), "is_elderly_living_alone": True, "special_needs": ["mobility", "medication"]},
+            {"id": "res_008", "name": "吴奶奶", "block": "B", "unit": "301", "skills": [], "roles": [], "location": (43.8804, 125.3508), "is_elderly_living_alone": True, "special_needs": ["vision"]},
         ]
         
         for data in mock_residents:
@@ -104,12 +163,16 @@ class NeighborhoodNetwork:
                 unit=data["unit"],
                 skills=data["skills"],
                 roles=data["roles"],
+                location=data.get("location", (0.0, 0.0)),
+                is_elderly_living_alone=data.get("is_elderly_living_alone", False),
+                special_needs=data.get("special_needs", []),
             )
         
         teams = [
             {"id": "team_001", "name": "A区块响应队", "type": "block_response", "leader": "res_001", "members": ["res_001", "res_002", "res_005"]},
             {"id": "team_002", "name": "医疗支援队", "type": "medical", "leader": "res_001", "members": ["res_001", "res_006"]},
             {"id": "team_003", "name": "技术支援队", "type": "technical", "leader": "res_004", "members": ["res_003", "res_004"]},
+            {"id": "team_004", "name": "独居老人探访队", "type": "elderly_care", "leader": "res_002", "members": ["res_002", "res_005", "res_006"]},
         ]
         
         for team_data in teams:
@@ -198,6 +261,303 @@ class NeighborhoodNetwork:
         else:
             return {"method": "all_channels", "count": len(self._residents) + len(self._response_teams) * 2}
     
+    def update_environmental_data(
+        self,
+        wind_speed: float = None,
+        wind_level: int = None,
+        wind_direction: str = None,
+        aqi: float = None,
+        pm25: float = None,
+        pm10: float = None,
+        temperature: float = None,
+        humidity: float = None,
+        source: str = "sensor",
+    ) -> Dict[str, Any]:
+        env_data = EnvironmentalData(
+            timestamp=datetime.now().isoformat(),
+            wind_speed=wind_speed if wind_speed is not None else (self._environmental_data.wind_speed if self._environmental_data else 0),
+            wind_level=wind_level if wind_level is not None else (self._environmental_data.wind_level if self._environmental_data else 0),
+            wind_direction=wind_direction or (self._environmental_data.wind_direction if self._environmental_data else "N"),
+            aqi=aqi if aqi is not None else (self._environmental_data.aqi if self._environmental_data else 50),
+            pm25=pm25 if pm25 is not None else (self._environmental_data.pm25 if self._environmental_data else 0),
+            pm10=pm10 if pm10 is not None else (self._environmental_data.pm10 if self._environmental_data else 0),
+            temperature=temperature if temperature is not None else (self._environmental_data.temperature if self._environmental_data else 20),
+            humidity=humidity if humidity is not None else (self._environmental_data.humidity if self._environmental_data else 50),
+            source=source,
+        )
+        
+        old_data = self._environmental_data
+        self._environmental_data = env_data
+        self._environmental_history.append(env_data)
+        
+        if len(self._environmental_history) > 100:
+            self._environmental_history = self._environmental_history[-100:]
+        
+        is_high_wind = env_data.wind_level >= self.WIND_LEVEL_THRESHOLD
+        is_high_aqi = env_data.aqi >= self.AQI_THRESHOLD
+        should_activate_shelter = is_high_wind or is_high_aqi
+        
+        previous_shelter = (
+            self._current_mode == OperatingMode.DUST_SHELTER
+            or self._current_mode == OperatingMode.HIGH_WIND
+        )
+        
+        mode_change_result = None
+        
+        if should_activate_shelter and not previous_shelter:
+            if is_high_wind and is_high_aqi:
+                mode_change_result = self.activate_dust_shelter_mode(
+                    reason=f"环境物联网检测：风力{env_data.wind_level}级，AQI={env_data.aqi}",
+                    trigger_type="both"
+                )
+            elif is_high_wind:
+                mode_change_result = self.activate_dust_shelter_mode(
+                    reason=f"环境物联网检测：瞬时风力{env_data.wind_level}级超过阈值",
+                    trigger_type="wind"
+                )
+            else:
+                mode_change_result = self.activate_dust_shelter_mode(
+                    reason=f"环境物联网检测：AQI={env_data.aqi}超过阈值",
+                    trigger_type="aqi"
+                )
+        
+        elif not should_activate_shelter and previous_shelter:
+            mode_change_result = self.deactivate_dust_shelter_mode(
+                reason=f"环境恢复正常：风力{env_data.wind_level}级，AQI={env_data.aqi}"
+            )
+        
+        return {
+            "success": True,
+            "timestamp": datetime.now().isoformat(),
+            "environmental_data": {
+                "wind_speed": env_data.wind_speed,
+                "wind_level": env_data.wind_level,
+                "wind_direction": env_data.wind_direction,
+                "aqi": env_data.aqi,
+                "pm25": env_data.pm25,
+                "pm10": env_data.pm10,
+                "temperature": env_data.temperature,
+                "humidity": env_data.humidity,
+                "source": env_data.source,
+            },
+            "threshold_check": {
+                "wind_level_threshold": self.WIND_LEVEL_THRESHOLD,
+                "aqi_threshold": self.AQI_THRESHOLD,
+                "is_high_wind": is_high_wind,
+                "is_high_aqi": is_high_aqi,
+                "should_activate_shelter": should_activate_shelter,
+            },
+            "mode_change": mode_change_result,
+            "previous_data": {
+                "wind_level": old_data.wind_level if old_data else None,
+                "aqi": old_data.aqi if old_data else None,
+            } if old_data else None,
+        }
+    
+    def activate_dust_shelter_mode(
+        self,
+        reason: str,
+        trigger_type: str = "automatic"
+    ) -> Dict[str, Any]:
+        old_mode = self._current_mode
+        old_alert_level = self._current_alert_level
+        
+        if trigger_type == "wind":
+            self._current_mode = OperatingMode.HIGH_WIND
+            mode_name = "大风应急模式"
+        elif trigger_type == "aqi":
+            self._current_mode = OperatingMode.DUST_SHELTER
+            mode_name = "沙尘庇护模式"
+        else:
+            self._current_mode = OperatingMode.DUST_SHELTER
+            mode_name = "沙尘庇护模式"
+        
+        mode_record = {
+            "id": str(uuid.uuid4()),
+            "timestamp": datetime.now().isoformat(),
+            "old_mode": old_mode.value,
+            "new_mode": self._current_mode.value,
+            "reason": reason,
+            "trigger_type": trigger_type,
+        }
+        self._mode_history.append(mode_record)
+        
+        self.set_alert_level(
+            level=AlertLevel.ALERT.value,
+            reason=reason,
+            triggered_by="aiot_environmental_sensor"
+        )
+        
+        self._restrict_pending_requests()
+        
+        priority_residents = self._identify_priority_residents()
+        
+        return {
+            "success": True,
+            "timestamp": datetime.now().isoformat(),
+            "mode_info": {
+                "old_mode": old_mode.value,
+                "new_mode": self._current_mode.value,
+                "mode_name": mode_name,
+                "reason": reason,
+                "trigger_type": trigger_type,
+            },
+            "alert_level": {
+                "old_level": old_alert_level.value,
+                "new_level": self._current_alert_level.value,
+            },
+            "priority_aid_types": list(self.PRIORITY_AID_TYPES),
+            "restricted_aid_types": list(self.RESTRICTED_AID_TYPES),
+            "priority_residents": priority_residents,
+            "actions_required": [
+                "优先推送物资互助（口罩/食物）请求",
+                "优先推送独居老人探访请求",
+                "限制非紧急户外互助行为",
+                "通知响应队集结待命",
+                "监测独居老人状态",
+            ],
+        }
+    
+    def deactivate_dust_shelter_mode(self, reason: str) -> Dict[str, Any]:
+        old_mode = self._current_mode
+        self._current_mode = OperatingMode.NORMAL
+        
+        mode_record = {
+            "id": str(uuid.uuid4()),
+            "timestamp": datetime.now().isoformat(),
+            "old_mode": old_mode.value,
+            "new_mode": self._current_mode.value,
+            "reason": reason,
+            "trigger_type": "automatic_recovery",
+        }
+        self._mode_history.append(mode_record)
+        
+        self.set_alert_level(
+            level=AlertLevel.NORMAL.value,
+            reason=reason,
+            triggered_by="aiot_environmental_sensor"
+        )
+        
+        return {
+            "success": True,
+            "timestamp": datetime.now().isoformat(),
+            "mode_info": {
+                "old_mode": old_mode.value,
+                "new_mode": self._current_mode.value,
+                "reason": reason,
+            },
+            "recovery_actions": [
+                "恢复正常互助请求处理",
+                "解除非紧急户外活动限制",
+                "记录本次应急响应数据",
+                "生成响应总结报告",
+            ],
+        }
+    
+    def get_current_mode(self) -> Dict[str, Any]:
+        mode_names = {
+            OperatingMode.NORMAL: "正常模式",
+            OperatingMode.DUST_SHELTER: "沙尘庇护模式",
+            OperatingMode.COLD_SNAP: "倒春寒模式",
+            OperatingMode.HIGH_WIND: "大风应急模式",
+        }
+        
+        return {
+            "timestamp": datetime.now().isoformat(),
+            "current_mode": self._current_mode.value,
+            "mode_name": mode_names.get(self._current_mode, "未知模式"),
+            "is_emergency_mode": self._current_mode != OperatingMode.NORMAL,
+            "mode_history_count": len(self._mode_history),
+        }
+    
+    def get_current_environmental_data(self) -> Dict[str, Any]:
+        if not self._environmental_data:
+            return {
+                "timestamp": datetime.now().isoformat(),
+                "data_available": False,
+                "message": "暂无环境传感器数据",
+            }
+        
+        env = self._environmental_data
+        
+        return {
+            "timestamp": datetime.now().isoformat(),
+            "data_available": True,
+            "source": env.source,
+            "readings": {
+                "wind_speed": env.wind_speed,
+                "wind_level": env.wind_level,
+                "wind_direction": env.wind_direction,
+                "aqi": env.aqi,
+                "pm25": env.pm25,
+                "pm10": env.pm10,
+                "temperature": env.temperature,
+                "humidity": env.humidity,
+            },
+            "threshold_status": {
+                "wind_level_threshold": self.WIND_LEVEL_THRESHOLD,
+                "is_high_wind": env.wind_level >= self.WIND_LEVEL_THRESHOLD,
+                "aqi_threshold": self.AQI_THRESHOLD,
+                "is_high_aqi": env.aqi >= self.AQI_THRESHOLD,
+            },
+        }
+    
+    def _identify_priority_residents(self) -> List[Dict]:
+        priority = []
+        
+        for resident in self._residents.values():
+            if resident.is_elderly_living_alone:
+                priority.append({
+                    "id": resident.id,
+                    "name": resident.name,
+                    "block": resident.block,
+                    "unit": resident.unit,
+                    "location": resident.location,
+                    "special_needs": resident.special_needs,
+                    "priority_type": "elderly_living_alone",
+                })
+        
+        return sorted(priority, key=lambda x: x["block"])
+    
+    def _restrict_pending_requests(self):
+        for request in self._requests.values():
+            if request.status == RequestStatus.PENDING:
+                aid_type_name = self._get_aid_type_name(request.aid_type)
+                if aid_type_name in self.RESTRICTED_AID_TYPES:
+                    request.status = RequestStatus.RESTRICTED
+                    request.metadata["restriction_reason"] = "恶劣天气限制非紧急户外活动"
+                    request.metadata["restricted_at"] = datetime.now().isoformat()
+    
+    def _get_aid_type_name(self, aid_type: str) -> str:
+        for at in self.aid_types_config:
+            if at["id"] == aid_type or at["name"] == aid_type:
+                return at["name"]
+        return aid_type
+    
+    def calculate_distance(
+        self,
+        loc1: Tuple[float, float],
+        loc2: Tuple[float, float]
+    ) -> float:
+        lat1, lon1 = loc1
+        lat2, lon2 = loc2
+        
+        R = 6371.0
+        
+        dlat = math.radians(lat2 - lat1)
+        dlon = math.radians(lon2 - lon1)
+        
+        a = (math.sin(dlat / 2) ** 2 +
+             math.cos(math.radians(lat1)) *
+             math.cos(math.radians(lat2)) *
+             math.sin(dlon / 2) ** 2)
+        
+        c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+        
+        distance = R * c * 1000
+        
+        return distance
+    
     def get_residents(
         self,
         block: str = None,
@@ -233,6 +593,9 @@ class NeighborhoodNetwork:
             "join_date": resident.join_date,
             "response_count": resident.response_count,
             "help_received_count": resident.help_received_count,
+            "location": resident.location,
+            "is_elderly_living_alone": resident.is_elderly_living_alone,
+            "special_needs": resident.special_needs,
         }
     
     def create_aid_request(
@@ -283,19 +646,58 @@ class NeighborhoodNetwork:
     def _find_matching_helpers(self, request: AidRequest) -> List[Dict]:
         helpers = []
         
+        is_emergency_mode = self._current_mode != OperatingMode.NORMAL
+        
         for aid_type_config in self.aid_types_config:
             if aid_type_config["id"] == request.aid_type or aid_type_config["name"] == request.aid_type:
                 break
         else:
             aid_type_config = None
         
-        same_block_residents = [
+        aid_type_name = aid_type_config.get("name", "") if aid_type_config else request.aid_type
+        
+        if is_emergency_mode:
+            if aid_type_name in self.RESTRICTED_AID_TYPES:
+                return [{
+                    "resident_id": None,
+                    "name": "系统限制",
+                    "block": request.block,
+                    "unit": request.unit,
+                    "skills": [],
+                    "roles": [],
+                    "match_score": 0,
+                    "restriction": "恶劣天气下限制非紧急户外活动",
+                }]
+            
+            if aid_type_name in self.PRIORITY_AID_TYPES:
+                request.priority = "high"
+        
+        all_available_residents = [
             r for r in self._residents.values()
-            if r.id != request.requester_id and r.block == request.block and r.is_available
+            if r.id != request.requester_id and r.is_available
         ]
         
+        if is_emergency_mode:
+            same_block_residents = [
+                r for r in all_available_residents
+                if r.block == request.block
+            ]
+            
+            if same_block_residents:
+                candidates = same_block_residents
+            else:
+                candidates = sorted(
+                    all_available_residents,
+                    key=lambda x: self.calculate_distance(x.location, self._block_coordinates.get(request.block, (0.0, 0.0)))
+                )[:5]
+        else:
+            same_block_residents = [
+                r for r in all_available_residents
+                if r.block == request.block
+            ]
+            candidates = same_block_residents if same_block_residents else all_available_residents[:5]
+        
         if aid_type_config:
-            type_name = aid_type_config.get("name", "")
             skill_mapping = {
                 "物资共享": ["物资管理"],
                 "技能支援": ["急救证书", "电子设备维护"],
@@ -304,15 +706,21 @@ class NeighborhoodNetwork:
                 "交通协助": ["组织协调"],
             }
             
-            required_skills = skill_mapping.get(type_name, [])
+            required_skills = skill_mapping.get(aid_type_name, [])
             
             if required_skills:
-                same_block_residents = [
-                    r for r in same_block_residents
+                skilled_residents = [
+                    r for r in candidates
                     if any(s in r.skills for s in required_skills)
-                ] or same_block_residents
+                ]
+                if skilled_residents:
+                    candidates = skilled_residents
         
-        for resident in same_block_residents[:5]:
+        requester = self._residents.get(request.requester_id)
+        requester_location = requester.location if requester else self._block_coordinates.get(request.block, (0.0, 0.0))
+        
+        for resident in candidates[:10]:
+            score = self._calculate_match_score(resident, request, requester_location)
             helpers.append({
                 "resident_id": resident.id,
                 "name": resident.name,
@@ -320,21 +728,55 @@ class NeighborhoodNetwork:
                 "unit": resident.unit,
                 "skills": resident.skills,
                 "roles": resident.roles,
-                "match_score": self._calculate_match_score(resident, request),
+                "match_score": score,
+                "distance_meters": round(self.calculate_distance(resident.location, requester_location), 2),
             })
         
         return sorted(helpers, key=lambda x: x["match_score"], reverse=True)
     
-    def _calculate_match_score(self, helper: Resident, request: AidRequest) -> float:
+    def _calculate_match_score(
+        self,
+        helper: Resident,
+        request: AidRequest,
+        requester_location: Tuple[float, float] = None
+    ) -> float:
         score = 0.0
+        is_emergency_mode = self._current_mode != OperatingMode.NORMAL
         
-        if helper.block == request.block:
-            score += 50
+        if requester_location and any(requester_location):
+            distance = self.calculate_distance(helper.location, requester_location)
+            
+            location_weight = self.LOCATION_WEIGHTS["emergency"] if is_emergency_mode else self.LOCATION_WEIGHTS["normal"]
+            
+            if distance < 50:
+                score += location_weight
+            elif distance < 100:
+                score += location_weight * 0.8
+            elif distance < 200:
+                score += location_weight * 0.6
+            elif distance < 500:
+                score += location_weight * 0.4
+            else:
+                score += location_weight * 0.2
+        else:
+            if helper.block == request.block:
+                location_weight = self.LOCATION_WEIGHTS["emergency"] if is_emergency_mode else self.LOCATION_WEIGHTS["normal"]
+                score += location_weight
         
-        score += helper.response_count * 2
+        if is_emergency_mode:
+            if helper.roles:
+                if "区块长" in helper.roles or "医疗志愿者" in helper.roles or "物资管理员" in helper.roles:
+                    score += 30
+                else:
+                    score += len(helper.roles) * 10
+        else:
+            if helper.roles:
+                score += len(helper.roles) * 10
         
-        if helper.roles:
-            score += len(helper.roles) * 10
+        score += helper.response_count * (3 if is_emergency_mode else 2)
+        
+        if helper.is_elderly_living_alone:
+            score -= 10
         
         return min(100.0, score)
     
@@ -579,15 +1021,22 @@ class NeighborhoodNetwork:
         pending_count = len([r for r in self._requests.values() if r.status == RequestStatus.PENDING])
         in_progress_count = len([r for r in self._requests.values() if r.status == RequestStatus.IN_PROGRESS])
         completed_count = len([r for r in self._requests.values() if r.status == RequestStatus.COMPLETED])
+        restricted_count = len([r for r in self._requests.values() if r.status == RequestStatus.RESTRICTED])
         
         available_residents = len([r for r in self._residents.values() if r.is_available])
         total_response_count = sum(r.response_count for r in self._residents.values())
         total_help_received = sum(r.help_received_count for r in self._residents.values())
         
+        elderly_count = len([r for r in self._residents.values() if r.is_elderly_living_alone])
+        
         level_config = next(
             (l for l in self.alert_levels_config if l["level"] == self._current_alert_level.value),
             self.alert_levels_config[0]
         )
+        
+        mode_info = self.get_current_mode()
+        
+        env_info = self.get_current_environmental_data()
         
         return {
             "timestamp": datetime.now().isoformat(),
@@ -597,10 +1046,19 @@ class NeighborhoodNetwork:
                 "level_name": level_config.get("name"),
                 "level_color": level_config.get("color"),
                 "required_actions": level_config.get("actions", []),
+                "operating_mode": mode_info.get("current_mode"),
+                "mode_name": mode_info.get("mode_name"),
+                "is_emergency_mode": mode_info.get("is_emergency_mode"),
+            },
+            "environmental_sensing": {
+                "data_available": env_info.get("data_available", False),
+                "readings": env_info.get("readings", {}),
+                "threshold_status": env_info.get("threshold_status", {}),
             },
             "community_overview": {
                 "total_residents": len(self._residents),
                 "available_residents": available_residents,
+                "elderly_living_alone": elderly_count,
                 "total_response_teams": len(self._response_teams),
                 "active_teams": len([t for t in self._response_teams.values() if t.is_active]),
             },
@@ -609,15 +1067,34 @@ class NeighborhoodNetwork:
                 "pending": pending_count,
                 "in_progress": in_progress_count,
                 "completed": completed_count,
+                "restricted": restricted_count,
             },
             "community_metrics": {
                 "total_responses_given": total_response_count,
                 "total_help_received": total_help_received,
                 "mutual_aid_ratio": round(total_response_count / max(1, len(self._residents)), 2),
             },
+            "aiot_driven_features": {
+                "description": "环境物联网驱动的动态阈值机制",
+                "thresholds": {
+                    "wind_level_threshold": self.WIND_LEVEL_THRESHOLD,
+                    "aqi_threshold": self.AQI_THRESHOLD,
+                },
+                "priority_aid_types": list(self.PRIORITY_AID_TYPES),
+                "restricted_aid_types": list(self.RESTRICTED_AID_TYPES),
+                "location_weights": self.LOCATION_WEIGHTS,
+            },
             "system_design": {
-                "description": "邻里共生网 - 极端天气下的社区互助响应机制",
+                "description": "邻里共生网 - 环境感知的动态生存网络",
+                "upgrade": {
+                    "from": "人工触发的静态预案",
+                    "to": "环境感知的动态生存网络",
+                },
                 "core_mechanisms": [
+                    "AIoT环境物联网驱动",
+                    "动态阈值自动触发",
+                    "沙尘庇护模式",
+                    "地理位置邻近度权重匹配",
                     "警报分级响应系统",
                     "技能匹配的互助请求系统",
                     "响应队组织架构",
@@ -628,11 +1105,13 @@ class NeighborhoodNetwork:
                     "沙尘天气响应",
                     "倒春寒天气响应",
                     "极端大风响应",
+                    "动态阈值自动切换",
                 ],
                 "behavioral_economics_design": [
                     "社会声誉系统",
                     "积分奖励机制",
                     "社区互助文化培育",
+                    "地理位置优先匹配",
                 ],
             },
         }
