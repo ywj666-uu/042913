@@ -8,6 +8,11 @@ from config import ENVIRONMENT_RULES
 
 
 class RecommendationEngine:
+    MANDATORY_RECOMMENDATIONS = [
+        "veg_005",  # 认识防风固沙植物
+        "veg_006",  # 减少扬尘，保持清洁
+    ]
+    
     def __init__(self):
         self._base_recommendations = {
             "transportation": [
@@ -493,10 +498,14 @@ class RecommendationEngine:
         max_count: int
     ) -> List[Dict[str, Any]]:
         all_recommendations = []
+        used_ids = set()
+        
+        is_changchun_april = context.get("is_changchun_april", False)
+        is_high_wind = weather_analysis.get("is_high_wind", False)
+        is_dust_storm = weather_analysis.get("is_dust_storm", False)
+        is_high_risk = is_changchun_april and (is_high_wind or is_dust_storm)
         
         reduce_outdoor = weather_analysis.get("reduce_outdoor_activities", False)
-        alternative_recs = weather_analysis.get("alternative_recommendations", [])
-        
         carbon_status = context.get("carbon_status", {})
         is_carbon_source = carbon_status.get("is_carbon_source", False)
         severity = carbon_status.get("severity", "low")
@@ -510,12 +519,24 @@ class RecommendationEngine:
         is_extreme_temp = context.get("is_extreme_temp", False)
         is_spring_or_autumn = context.get("is_spring_or_autumn", False)
         
-        is_changchun_april = context.get("is_changchun_april", False)
-        is_high_wind_or_dust = context.get("is_high_wind_or_dust", False)
+        if is_high_risk:
+            for rec_id in self.MANDATORY_RECOMMENDATIONS:
+                if len(all_recommendations) >= max_count:
+                    break
+                rec = self._find_recommendation_by_id(rec_id)
+                if rec:
+                    all_recommendations.append({
+                        **rec,
+                        "category": "vegetation",
+                        "_is_mandatory": True,
+                    })
+                    used_ids.add(rec_id)
         
         priorities = []
         
-        if reduce_outdoor:
+        if is_high_risk:
+            priorities.extend(["vegetation", "indoor_activities", "transportation", "energy"])
+        elif reduce_outdoor:
             priorities.extend(["transportation", "indoor_activities", "energy"])
             if is_changchun_april:
                 priorities.insert(2, "vegetation")
@@ -530,19 +551,18 @@ class RecommendationEngine:
             else:
                 priorities.extend(["vegetation", "lifestyle", "waste"])
         
-        if high_traffic or is_rush_hour:
-            if "transportation" not in priorities[:2]:
-                priorities.insert(0, "transportation")
-        
-        if is_extreme_temp:
-            if "energy" not in priorities[:3]:
-                priorities.append("energy")
-        
-        if is_spring_or_autumn and good_for_outdoor and not reduce_outdoor:
-            if "vegetation" not in priorities[:2]:
-                priorities.insert(1, "vegetation")
-        
-        used_ids = set()
+        if not is_high_risk:
+            if high_traffic or is_rush_hour:
+                if "transportation" not in priorities[:2]:
+                    priorities.insert(0, "transportation")
+            
+            if is_extreme_temp:
+                if "energy" not in priorities[:3]:
+                    priorities.append("energy")
+            
+            if is_spring_or_autumn and good_for_outdoor and not reduce_outdoor:
+                if "vegetation" not in priorities[:2]:
+                    priorities.insert(1, "vegetation")
         
         for category in priorities:
             if len(all_recommendations) >= max_count:
@@ -551,7 +571,7 @@ class RecommendationEngine:
             recommendations = self._base_recommendations.get(category, [])
             for rec in recommendations:
                 if rec["id"] not in used_ids:
-                    if self._should_include_recommendation(rec, context, weather_analysis):
+                    if self._should_include_recommendation(rec, context, weather_analysis, is_high_risk):
                         all_recommendations.append({
                             **rec,
                             "category": category
@@ -565,7 +585,7 @@ class RecommendationEngine:
                 break
             for rec in recommendations:
                 if rec["id"] not in used_ids:
-                    if self._should_include_recommendation(rec, context, weather_analysis):
+                    if self._should_include_recommendation(rec, context, weather_analysis, is_high_risk):
                         all_recommendations.append({
                             **rec,
                             "category": category
@@ -575,27 +595,52 @@ class RecommendationEngine:
                             break
         
         return all_recommendations[:max_count]
+    
+    def _find_recommendation_by_id(self, rec_id: str) -> Optional[Dict[str, Any]]:
+        for category, recommendations in self._base_recommendations.items():
+            for rec in recommendations:
+                if rec["id"] == rec_id:
+                    return rec
+        return None
 
     def _should_include_recommendation(
         self,
         rec: Dict[str, Any],
         context: Dict[str, Any],
-        weather_analysis: Dict[str, Any]
+        weather_analysis: Dict[str, Any],
+        is_high_risk: bool = False
     ) -> bool:
         condition = rec.get("condition", {})
         weather_sensitive = rec.get("weather_sensitive", False)
+        category_priority = rec.get("category_priority", None)
+        
+        if rec["id"] in self.MANDATORY_RECOMMENDATIONS:
+            if is_high_risk:
+                return True
+        
+        if category_priority == "high" and is_high_risk:
+            return True
         
         if "changchun_april" in condition:
             if condition["changchun_april"] and not context.get("is_changchun_april", False):
-                return False
+                if is_high_risk:
+                    pass
+                else:
+                    return False
         
         if "high_wind_or_dust" in condition:
             if condition["high_wind_or_dust"] and not context.get("is_high_wind_or_dust", False):
-                return False
+                if is_high_risk:
+                    pass
+                else:
+                    return False
         
         if "bad_weather" in condition:
             if condition["bad_weather"] and not weather_analysis.get("reduce_outdoor_activities", False):
-                return False
+                if is_high_risk:
+                    pass
+                else:
+                    return False
         
         if "spring_or_autumn" in condition:
             if condition["spring_or_autumn"] and not context.get("is_spring_or_autumn", False):
@@ -635,8 +680,17 @@ class RecommendationEngine:
         reduce_outdoor = weather_analysis.get("reduce_outdoor_activities", False)
         alerts = weather_analysis.get("alerts", [])
         
+        is_changchun_april = context.get("is_changchun_april", False)
+        is_high_wind = weather_analysis.get("is_high_wind", False)
+        is_dust_storm = weather_analysis.get("is_dust_storm", False)
+        is_high_risk = is_changchun_april and (is_high_wind or is_dust_storm)
+        
         for i, rec in enumerate(recommendations):
             score = 100
+            is_mandatory = rec.get("_is_mandatory", False)
+            
+            if is_mandatory and is_high_risk:
+                score += 100
             
             if rec.get("category_priority") == "high":
                 score += 30
@@ -646,22 +700,29 @@ class RecommendationEngine:
             elif rec["impact"] == "medium":
                 score += 10
             
-            if is_carbon_source:
-                if rec["category"] == "transportation" and high_traffic:
-                    score += 15
-                if rec["category"] == "energy":
-                    score += 10
-            
-            if reduce_outdoor:
+            if is_high_risk:
+                if rec["category"] == "vegetation":
+                    score += 40
                 if rec["category"] == "indoor_activities":
-                    score += 25
-                if rec["category"] == "transportation" and "公共交通" in rec["title"]:
-                    score += 20
+                    score += 35
             else:
-                if rec["category"] == "vegetation" and good_for_outdoor:
-                    score += 15
+                if is_carbon_source:
+                    if rec["category"] == "transportation" and high_traffic:
+                        score += 15
+                    if rec["category"] == "energy":
+                        score += 10
             
-            if car_count > 15 and rec["category"] == "transportation":
+            if not is_high_risk:
+                if reduce_outdoor:
+                    if rec["category"] == "indoor_activities":
+                        score += 25
+                    if rec["category"] == "transportation" and "公共交通" in rec["title"]:
+                        score += 20
+                else:
+                    if rec["category"] == "vegetation" and good_for_outdoor:
+                        score += 15
+            
+            if car_count > 15 and rec["category"] == "transportation" and not is_high_risk:
                 score += 20
             
             urgency_message = self._generate_urgency_message(rec, context, weather_analysis)
@@ -669,12 +730,14 @@ class RecommendationEngine:
             personalized.append({
                 **rec,
                 "score": score,
-                "priority": "urgent" if score >= 130 else "important" if score >= 110 else "recommended",
+                "priority": "urgent" if score >= 150 else "important" if score >= 110 else "recommended",
+                "is_mandatory": is_mandatory,
+                "is_high_risk_mode": is_high_risk,
                 "estimated_reduction_kg": self._estimate_reduction(rec, context),
                 "urgency_message": urgency_message,
             })
         
-        personalized.sort(key=lambda x: x["score"], reverse=True)
+        personalized.sort(key=lambda x: (x.get("_is_mandatory", False), x["score"]), reverse=True)
         
         return personalized
 
@@ -723,18 +786,37 @@ class RecommendationEngine:
         reduce_outdoor = weather_analysis.get("reduce_outdoor_activities", False)
         alerts = weather_analysis.get("alerts", [])
         
+        is_changchun_april = context.get("is_changchun_april", False)
+        is_high_wind = weather_analysis.get("is_high_wind", False)
+        is_dust_storm = weather_analysis.get("is_dust_storm", False)
+        is_high_risk = is_changchun_april and (is_high_wind or is_dust_storm)
+        
+        is_mandatory = recommendation.get("_is_mandatory", False)
+        
         messages = []
         
-        if is_carbon_source:
-            messages.append("当前社区处于碳源状态，需要更多环保行动！")
+        if is_high_risk:
+            if is_mandatory:
+                if "veg_005" in recommendation.get("id", "") or "防风" in recommendation.get("title", ""):
+                    messages.append("【长春4月高风险提醒】当前多大风天气，认识防风固沙植物是减少沙尘影响的关键！")
+                elif "veg_006" in recommendation.get("id", "") or "扬尘" in recommendation.get("title", ""):
+                    messages.append("【长春4月高风险提醒】大风天气扬尘严重，减少扬尘措施刻不容缓！")
+            else:
+                if recommendation["category"] == "vegetation":
+                    messages.append("【长春4月高风险模式】植被措施是应对大风和沙尘的有效手段。")
+                elif recommendation["category"] == "indoor_activities":
+                    messages.append("【长春4月高风险模式】当前天气条件不宜户外，建议选择室内环保活动。")
+        else:
+            if is_carbon_source:
+                messages.append("当前社区处于碳源状态，需要更多环保行动！")
         
-        if reduce_outdoor and alerts:
+        if reduce_outdoor and alerts and not is_high_risk:
             alert_messages = [a["message"] for a in alerts]
             messages.extend(alert_messages)
         
         if recommendation["category"] == "transportation":
             traffic = context.get("traffic", {})
-            if traffic.get("high_traffic", False):
+            if traffic.get("high_traffic", False) and not is_high_risk:
                 messages.append(f"当前车辆较多（{traffic.get('car_count', 0)}辆），绿色出行建议优先采用。")
             
             if reduce_outdoor and "骑行" in recommendation["title"]:
@@ -748,7 +830,7 @@ class RecommendationEngine:
             elif temp < 5:
                 messages.append(f"当前气温较低（{temp}°C），合理设置采暖温度。")
         
-        if recommendation["category"] == "vegetation":
+        if recommendation["category"] == "vegetation" and not is_high_risk:
             if context.get("is_changchun_april", False):
                 if "防风" in recommendation["title"] or "固沙" in recommendation["title"]:
                     messages.append("长春4月多风，防风固沙植物能有效改善环境。")
@@ -756,7 +838,7 @@ class RecommendationEngine:
                     messages.append("大风天气注意保持环境湿润，减少扬尘。")
         
         if recommendation["category"] == "indoor_activities":
-            if reduce_outdoor:
+            if reduce_outdoor and not is_high_risk:
                 messages.append("当前天气条件不宜户外活动，适合进行室内环保活动。")
         
         if not messages:
