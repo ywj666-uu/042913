@@ -320,6 +320,44 @@ def get_dashboard_data():
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
+@app.route('/api/weather/changchun_april')
+def get_changchun_april_info():
+    try:
+        weather_data = weather_module.get_current_weather()
+        changchun_tips = recommendation_engine.get_changchun_april_specific_tips()
+        
+        return jsonify({
+            "timestamp": datetime.now().isoformat(),
+            "weather_data": weather_data,
+            "changchun_specific": changchun_tips,
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/api/weather/alerts')
+def get_weather_alerts():
+    try:
+        weather_data = weather_module.get_current_weather()
+        environment_alerts = weather_data.get("environment_alerts", {})
+        
+        return jsonify({
+            "timestamp": datetime.now().isoformat(),
+            "weather": {
+                "temperature": weather_data.get("temperature"),
+                "wind_speed": weather_data.get("wind_speed"),
+                "wind_level": weather_data.get("wind_level"),
+                "wind_level_name": weather_data.get("wind_level_name"),
+                "aqi": weather_data.get("air_quality_index"),
+                "aqi_level": weather_data.get("air_quality_level"),
+                "is_high_wind": weather_data.get("is_high_wind"),
+                "is_dust_storm": weather_data.get("is_dust_storm"),
+                "is_cold_snap": weather_data.get("is_cold_snap"),
+            },
+            "alerts": environment_alerts,
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
 @app.errorhandler(404)
 def not_found(error):
     return jsonify({
@@ -355,9 +393,20 @@ if __name__ == '__main__':
     print("  GET /api/cameras       - 所有摄像头数据")
     print("  GET /api/detection     - 目标检测数据")
     print("  GET /api/weather       - 实时气象数据")
+    print("  GET /api/weather/historical - 历史气象数据")
+    print("  GET /api/weather/changchun_april - 长春4月特定信息")
+    print("  GET /api/weather/alerts - 天气警报")
     print("  GET /api/carbon        - 碳汇计算结果")
     print("  GET /api/recommendations - 环保行为建议")
     print("  GET /api/dashboard     - 仪表盘聚合数据")
+    print("\n增强功能:")
+    print("  ✓ 长春4月特定气候模拟")
+    print("  ✓ 大风天气智能识别 (风速 >= 8.0 m/s 或 风力 >= 5级)")
+    print("  ✓ 空气质量智能判断 (AQI > 100)")
+    print("  ✓ 沙尘天气特殊处理")
+    print("  ✓ 倒春寒天气提醒")
+    print("  ✓ 防风固沙植物科普建议")
+    print("  ✓ 减少扬尘环保建议")
     print("\n启动服务...")
     print("访问地址: http://localhost:5000")
     print("=" * 60)

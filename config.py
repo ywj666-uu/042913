@@ -23,9 +23,50 @@ CARBON_CONFIG = {
 }
 
 WEATHER_CONFIG = {
-    "city": "Beijing",
+    "city": "Changchun",
+    "city_name_cn": "长春",
+    "latitude": 43.88,
+    "longitude": 125.35,
     "api_key": "",
     "use_mock": True,
+    "wind_level_threshold": 5,
+    "wind_speed_threshold_mps": 8.0,
+    "aqi_threshold": 100,
+}
+
+SEASON_CONFIG = {
+    "spring_months": [3, 4, 5],
+    "summer_months": [6, 7, 8],
+    "autumn_months": [9, 10, 11],
+    "winter_months": [12, 1, 2],
+    "changchun_april": {
+        "base_temperature": 8.0,
+        "base_humidity": 45.0,
+        "base_wind_speed": 5.0,
+        "high_wind_chance": 0.4,
+        "dust_storm_chance": 0.2,
+        "cold_snap_chance": 0.15,
+    }
+}
+
+ENVIRONMENT_RULES = {
+    "high_wind": {
+        "wind_speed_threshold": 8.0,
+        "wind_level_threshold": 5,
+        "reduce_outdoor_activities": True,
+        "alternative_recommendations": ["public_transport", "indoor_activities"],
+    },
+    "poor_air_quality": {
+        "aqi_threshold": 100,
+        "reduce_outdoor_activities": True,
+        "alternative_recommendations": ["public_transport", "indoor_activities"],
+    },
+    "cold_snap": {
+        "temperature_drop_threshold": 10,
+        "low_temp_threshold": 0,
+        "reduce_outdoor_activities": True,
+        "alternative_recommendations": ["public_transport", "indoor_activities"],
+    },
 }
 
 VISUALIZATION_CONFIG = {
