@@ -131,12 +131,61 @@ class PolygonTokenSystem:
         "arbor_day": "arbor_day",
         "植树": "tree_planting_activity",
         "planting": "tree_planting_activity",
+        "清理": "labor_related",
+        "clean": "labor_related",
+        "搬运": "labor_related",
+        "carry": "labor_related",
+        "transport": "labor_related",
+        "修缮": "labor_related",
+        "repair": "labor_related",
+        "维护": "labor_related",
+        "maintain": "labor_related",
+        "清洁": "labor_related",
+        "清扫": "labor_related",
+        "sweep": "labor_related",
+        "整理": "labor_related",
+        "organize": "labor_related",
+        "配送": "labor_related",
+        "deliver": "labor_related",
+        "物资": "labor_related",
+        "supply": "labor_related",
+        "帮扶": "labor_related",
+        "help": "labor_related",
+        "志愿服务": "labor_related",
+        "volunteer": "labor_related",
+        "建设": "labor_related",
+        "build": "labor_related",
+        "服务": "labor_related",
+        "service": "labor_related",
+        "环保": "labor_related",
+        "environment": "labor_related",
     }
     
     LABOR_ACHIEVEMENT_CRITERIA = {
         "type": "labor_actions",
         "count": 5,
     }
+    
+    ADVERSITY_WEIGHT_CONFIG = {
+        "high_wind_multiplier": 1.3,
+        "low_temp_multiplier": 1.2,
+        "high_aqi_multiplier": 1.15,
+        "combined_adversity_multiplier": 1.5,
+        "low_temp_threshold_celsius": 5,
+        "high_aqi_threshold": 100,
+        "high_wind_threshold_level": 5,
+    }
+    
+    GENERAL_LABOR_TRIGGERS = [
+        "劳动", "worker", "labour", "五一", "may_day",
+        "清理", "clean", "搬运", "carry", "transport",
+        "修缮", "repair", "维护", "maintain",
+        "清洁", "清扫", "sweep", "整理", "organize",
+        "配送", "deliver", "物资", "supply",
+        "帮扶", "help", "志愿服务", "volunteer",
+        "建设", "build", "服务", "service",
+        "环保", "environment", "植树", "planting",
+    ]
     
     ACHIEVEMENT_TYPES = {
         "wind_warrior": {
@@ -188,7 +237,7 @@ class PolygonTokenSystem:
             "rarity": "rare",
             "seasonal": True,
             "season": "may_day",
-            "semantic_triggers": ["劳动", "worker", "labour", "五一"],
+            "semantic_triggers": "GENERAL_LABOR_TRIGGERS",
         },
         "spring_planter": {
             "name": "春造先锋",
@@ -197,7 +246,7 @@ class PolygonTokenSystem:
             "rarity": "rare",
             "seasonal": True,
             "season": "spring_reforestation",
-            "semantic_triggers": ["植树", "planting", "春造", "spring"],
+            "semantic_triggers": ["植树", "planting", "春造", "spring", "造林", "reforest", "防风", "固沙"],
         },
         "may_day_hero": {
             "name": "五一英雄",
@@ -206,7 +255,7 @@ class PolygonTokenSystem:
             "rarity": "epic",
             "seasonal": True,
             "season": "may_day",
-            "semantic_triggers": ["劳动", "worker", "labour"],
+            "semantic_triggers": "GENERAL_LABOR_TRIGGERS",
         },
     }
     
@@ -294,18 +343,73 @@ class PolygonTokenSystem:
         activity_lower = activity_type.lower()
         
         for trigger, category in self.SEMANTIC_MAPPING.items():
-            if category in ["labor_related", "may_day"] and trigger.lower() in activity_lower:
+            if category in ["labor_related", "may_day", "tree_planting_activity"] and trigger.lower() in activity_lower:
                 return True
         
         if metadata:
             desc = metadata.get("description", "")
             action_type = metadata.get("action_type", "")
             
-            for trigger in ["劳动", "worker", "labour", "五一"]:
-                if trigger in desc or trigger.lower() in action_type.lower():
+            for trigger in self.GENERAL_LABOR_TRIGGERS:
+                if trigger.lower() in desc.lower() or trigger.lower() in action_type.lower():
                     return True
         
         return False
+    
+    def _get_adversity_factors(
+        self,
+        metadata: Dict[str, Any] = None,
+    ) -> Dict[str, Any]:
+        adversity_factors = {
+            "is_high_wind": False,
+            "is_low_temp": False,
+            "is_high_aqi": False,
+            "wind_level": 0,
+            "temperature": None,
+            "aqi": 0,
+            "adversity_count": 0,
+            "adversity_multiplier": 1.0,
+            "adversity_types": [],
+        }
+        
+        if not metadata:
+            return adversity_factors
+        
+        env_data = metadata.get("environment", {}) or metadata.get("weather_data", {}) or {}
+        
+        is_high_wind = metadata.get("is_high_wind", env_data.get("is_high_wind", False))
+        wind_level = metadata.get("wind_level", env_data.get("wind_level", 0))
+        
+        if is_high_wind or wind_level >= self.ADVERSITY_WEIGHT_CONFIG["high_wind_threshold_level"]:
+            adversity_factors["is_high_wind"] = True
+            adversity_factors["wind_level"] = wind_level if wind_level else self.ADVERSITY_WEIGHT_CONFIG["high_wind_threshold_level"]
+            adversity_factors["adversity_count"] += 1
+            adversity_factors["adversity_types"].append("high_wind")
+        
+        temperature = metadata.get("temperature", env_data.get("temperature", None))
+        if temperature is not None and temperature <= self.ADVERSITY_WEIGHT_CONFIG["low_temp_threshold_celsius"]:
+            adversity_factors["is_low_temp"] = True
+            adversity_factors["temperature"] = temperature
+            adversity_factors["adversity_count"] += 1
+            adversity_factors["adversity_types"].append("low_temp")
+        
+        aqi = metadata.get("aqi", env_data.get("aqi", 0))
+        if aqi >= self.ADVERSITY_WEIGHT_CONFIG["high_aqi_threshold"]:
+            adversity_factors["is_high_aqi"] = True
+            adversity_factors["aqi"] = aqi
+            adversity_factors["adversity_count"] += 1
+            adversity_factors["adversity_types"].append("high_aqi")
+        
+        if adversity_factors["adversity_count"] >= 2:
+            adversity_factors["adversity_multiplier"] = self.ADVERSITY_WEIGHT_CONFIG["combined_adversity_multiplier"]
+        elif adversity_factors["is_high_wind"]:
+            adversity_factors["adversity_multiplier"] = self.ADVERSITY_WEIGHT_CONFIG["high_wind_multiplier"]
+        elif adversity_factors["is_low_temp"]:
+            adversity_factors["adversity_multiplier"] = self.ADVERSITY_WEIGHT_CONFIG["low_temp_multiplier"]
+        elif adversity_factors["is_high_aqi"]:
+            adversity_factors["adversity_multiplier"] = self.ADVERSITY_WEIGHT_CONFIG["high_aqi_multiplier"]
+        
+        return adversity_factors
     
     def _get_spacetime_multiplier(
         self,
@@ -319,19 +423,51 @@ class PolygonTokenSystem:
             "time_match": False,
             "activity_match": False,
             "spring_reforestation_active": False,
+            "spring_reforestation_multiplier": 1.0,
         }
         
         is_changchun = self._is_changchun_location()
         is_spring_period = self._is_spring_reforestation_period()
         is_tree_activity = self._is_tree_planting_activity(activity_type, source_type)
+        is_labor_activity = self._semantic_match_for_labor(activity_type, metadata)
         
         factors["location_match"] = is_changchun
         factors["time_match"] = is_spring_period
         factors["activity_match"] = is_tree_activity
+        factors["is_labor_activity"] = is_labor_activity
         
         if is_changchun and is_spring_period and is_tree_activity:
-            multiplier = self.SPRING_REFORESTATION_MULTIPLIER
+            spring_multiplier = self.SPRING_REFORESTATION_MULTIPLIER
             factors["spring_reforestation_active"] = True
+            factors["spring_reforestation_multiplier"] = spring_multiplier
+            multiplier *= spring_multiplier
+        
+        adversity_factors = self._get_adversity_factors(metadata)
+        factors["adversity"] = adversity_factors
+        
+        activity_lower = activity_type.lower()
+        is_indoor_activity = (
+            "indoor" in activity_lower or 
+            "室内" in activity_type
+        )
+        
+        if is_tree_activity:
+            is_outdoor_activity = True
+        elif is_labor_activity:
+            is_outdoor_activity = not is_indoor_activity
+        else:
+            is_outdoor_activity = False
+        
+        factors["is_indoor_activity"] = is_indoor_activity
+        factors["is_outdoor_activity"] = is_outdoor_activity
+        
+        if is_outdoor_activity and adversity_factors["adversity_count"] > 0:
+            multiplier *= adversity_factors["adversity_multiplier"]
+            factors["adversity_weight_applied"] = True
+        else:
+            factors["adversity_weight_applied"] = False
+        
+        factors["final_multiplier"] = multiplier
         
         return multiplier, factors
     
@@ -790,6 +926,9 @@ class PolygonTokenSystem:
                 if ach_info.get("seasonal", False):
                     semantic_triggers = ach_info.get("semantic_triggers", [])
                     
+                    if semantic_triggers == "GENERAL_LABOR_TRIGGERS":
+                        semantic_triggers = self.GENERAL_LABOR_TRIGGERS
+                    
                     activity_lower = activity_type.lower()
                     for trigger in semantic_triggers:
                         if trigger.lower() in activity_lower:
@@ -799,7 +938,7 @@ class PolygonTokenSystem:
                         if metadata:
                             desc = metadata.get("description", "")
                             for trigger in semantic_triggers:
-                                if trigger in desc:
+                                if trigger.lower() in desc.lower():
                                     seasonal_achievements.append(ach_type)
                                     break
                 else:
