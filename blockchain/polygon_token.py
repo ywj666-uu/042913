@@ -104,42 +104,109 @@ class PolygonTokenSystem:
         "legendary": {"weight": 0.01, "emission": 250},
     }
     
+    SPRING_REFORESTATION_START = (5, 1)
+    SPRING_REFORESTATION_END = (5, 15)
+    SPRING_REFORESTATION_MULTIPLIER = 1.5
+    
+    CHANGCHUN_LATITUDE_RANGE = (43.5, 44.5)
+    CHANGCHUN_LONGITUDE_RANGE = (125.0, 126.0)
+    
+    TREE_PLANTING_TYPES = [
+        "wind_planting",
+        "tree_planting",
+        "forest_restoration",
+        "windbreak_planting",
+        "sand_fixation_planting",
+        "spring_planting",
+        "reforestation",
+    ]
+    
+    SEMANTIC_MAPPING = {
+        "劳动": "labor_related",
+        "worker": "labor_related",
+        "labour": "labor_related",
+        "五一": "may_day",
+        "may_day": "may_day",
+        "植树节": "arbor_day",
+        "arbor_day": "arbor_day",
+        "植树": "tree_planting_activity",
+        "planting": "tree_planting_activity",
+    }
+    
+    LABOR_ACHIEVEMENT_CRITERIA = {
+        "type": "labor_actions",
+        "count": 5,
+    }
+    
     ACHIEVEMENT_TYPES = {
         "wind_warrior": {
             "name": "风语战士",
             "description": "参与10次防风固沙活动",
             "criteria": {"type": "wind_planting", "count": 10},
             "rarity": "uncommon",
+            "seasonal": False,
         },
         "dust_defender": {
             "name": "扬尘守护者",
             "description": "参与20次防尘物资配送",
             "criteria": {"type": "dust_delivery", "count": 20},
             "rarity": "uncommon",
+            "seasonal": False,
         },
         "elderly_angel": {
             "name": "夕阳天使",
             "description": "完成50次独居老人探访",
             "criteria": {"type": "elderly_check", "count": 50},
             "rarity": "rare",
+            "seasonal": False,
         },
         "community_hero": {
             "name": "社区英雄",
             "description": "完成100次各类互助行动",
             "criteria": {"type": "total_actions", "count": 100},
             "rarity": "epic",
+            "seasonal": False,
         },
         "carbon_master": {
             "name": "碳汇大师",
             "description": "累计贡献1000单位碳吸收",
             "criteria": {"type": "carbon_contribution", "count": 1000},
             "rarity": "legendary",
+            "seasonal": False,
         },
         "weather_resilient": {
             "name": "气候韧性者",
             "description": "经历并应对50次极端天气事件",
             "criteria": {"type": "extreme_weather", "count": 50},
             "rarity": "rare",
+            "seasonal": False,
+        },
+        "labor_star": {
+            "name": "劳动之星",
+            "description": "五一劳动节限定：完成5次社区劳动活动",
+            "criteria": {"type": "labor_actions", "count": 5},
+            "rarity": "rare",
+            "seasonal": True,
+            "season": "may_day",
+            "semantic_triggers": ["劳动", "worker", "labour", "五一"],
+        },
+        "spring_planter": {
+            "name": "春造先锋",
+            "description": "春季造林限定：参与5次春季植树活动",
+            "criteria": {"type": "spring_planting_actions", "count": 5},
+            "rarity": "rare",
+            "seasonal": True,
+            "season": "spring_reforestation",
+            "semantic_triggers": ["植树", "planting", "春造", "spring"],
+        },
+        "may_day_hero": {
+            "name": "五一英雄",
+            "description": "五一限定：完成10次互助劳动",
+            "criteria": {"type": "labor_actions", "count": 10},
+            "rarity": "epic",
+            "seasonal": True,
+            "season": "may_day",
+            "semantic_triggers": ["劳动", "worker", "labour"],
         },
     }
     
@@ -147,9 +214,14 @@ class PolygonTokenSystem:
         self,
         chain_name: str = "CommunityChain",
         use_simulation: bool = True,
+        community_lat: float = None,
+        community_lon: float = None,
     ):
         self.chain_name = chain_name
         self.use_simulation = use_simulation
+        
+        self.community_lat = community_lat
+        self.community_lon = community_lon
         
         self.wallets: Dict[str, Wallet] = {}
         self.transactions: Dict[str, Transaction] = {}
@@ -170,6 +242,98 @@ class PolygonTokenSystem:
         
         self._initialize_genesis_block()
         self._deploy_contracts()
+    
+    def _is_changchun_location(self) -> bool:
+        if self.community_lat is None or self.community_lon is None:
+            return "changchun" in self.chain_name.lower()
+        
+        lat_in_range = (
+            self.CHANGCHUN_LATITUDE_RANGE[0] <= self.community_lat <= self.CHANGCHUN_LATITUDE_RANGE[1]
+        )
+        lon_in_range = (
+            self.CHANGCHUN_LONGITUDE_RANGE[0] <= self.community_lon <= self.CHANGCHUN_LONGITUDE_RANGE[1]
+        )
+        
+        return lat_in_range and lon_in_range
+    
+    def _is_spring_reforestation_period(self, check_date: datetime = None) -> bool:
+        if check_date is None:
+            check_date = datetime.now()
+        
+        month = check_date.month
+        day = check_date.day
+        
+        start_month, start_day = self.SPRING_REFORESTATION_START
+        end_month, end_day = self.SPRING_REFORESTATION_END
+        
+        if month == start_month and day >= start_day:
+            return True
+        if month == end_month and day <= end_day:
+            return True
+        if start_month < month < end_month:
+            return True
+        
+        return False
+    
+    def _is_tree_planting_activity(self, activity_type: str, source_type: str = None) -> bool:
+        activity_lower = activity_type.lower()
+        
+        if activity_lower in [t.lower() for t in self.TREE_PLANTING_TYPES]:
+            return True
+        
+        if source_type and source_type.lower() in [t.lower() for t in self.TREE_PLANTING_TYPES]:
+            return True
+        
+        for trigger in ["plant", "tree", "造林", "植树", "防风", "固沙", "reforest"]:
+            if trigger in activity_lower:
+                return True
+        
+        return False
+    
+    def _semantic_match_for_labor(self, activity_type: str, metadata: Dict[str, Any] = None) -> bool:
+        activity_lower = activity_type.lower()
+        
+        for trigger, category in self.SEMANTIC_MAPPING.items():
+            if category in ["labor_related", "may_day"] and trigger.lower() in activity_lower:
+                return True
+        
+        if metadata:
+            desc = metadata.get("description", "")
+            action_type = metadata.get("action_type", "")
+            
+            for trigger in ["劳动", "worker", "labour", "五一"]:
+                if trigger in desc or trigger.lower() in action_type.lower():
+                    return True
+        
+        return False
+    
+    def _get_spacetime_multiplier(
+        self,
+        activity_type: str,
+        source_type: str = None,
+        metadata: Dict[str, Any] = None,
+    ) -> Tuple[float, Dict[str, Any]]:
+        multiplier = 1.0
+        factors = {
+            "location_match": False,
+            "time_match": False,
+            "activity_match": False,
+            "spring_reforestation_active": False,
+        }
+        
+        is_changchun = self._is_changchun_location()
+        is_spring_period = self._is_spring_reforestation_period()
+        is_tree_activity = self._is_tree_planting_activity(activity_type, source_type)
+        
+        factors["location_match"] = is_changchun
+        factors["time_match"] = is_spring_period
+        factors["activity_match"] = is_tree_activity
+        
+        if is_changchun and is_spring_period and is_tree_activity:
+            multiplier = self.SPRING_REFORESTATION_MULTIPLIER
+            factors["spring_reforestation_active"] = True
+        
+        return multiplier, factors
     
     def _generate_hash(self, data: str) -> str:
         return hashlib.sha256(data.encode()).hexdigest()
@@ -240,6 +404,8 @@ class PolygonTokenSystem:
             "elderly_check": 0,
             "total_actions": 0,
             "extreme_weather": 0,
+            "labor_actions": 0,
+            "spring_planting_actions": 0,
         }
         self.user_carbon_contributions[address] = 0.0
         
@@ -408,21 +574,33 @@ class PolygonTokenSystem:
         source_type: str,
         metadata: Dict[str, Any] = None,
     ) -> Dict[str, Any]:
+        multiplier, spacetime_factors = self._get_spacetime_multiplier(
+            activity_type=source_type,
+            source_type=source_type,
+            metadata=metadata,
+        )
+        
+        adjusted_amount = amount * multiplier
+        
         credit_id = "CC-" + self._generate_hash(str(uuid.uuid4()))[:16]
+        
+        credit_metadata = metadata or {}
+        credit_metadata["spacetime_multiplier"] = multiplier
+        credit_metadata["spacetime_factors"] = spacetime_factors
         
         credit = CarbonCredit(
             id=credit_id,
             owner_address=owner_address,
-            amount=amount,
+            amount=adjusted_amount,
             source_type=source_type,
             verification_status="verified" if random.random() < self.VERIFICATION_THRESHOLD else "pending",
             created_at=datetime.now().isoformat(),
-            metadata=metadata or {},
+            metadata=credit_metadata,
         )
         
         self.carbon_credits[credit_id] = credit
         
-        ccxp_reward = amount * 1.0
+        ccxp_reward = adjusted_amount * 1.0
         treasury = self.wallets.get(self.contract_addresses.get("Treasury"))
         owner_wallet = self.wallets.get(owner_address)
         
@@ -433,17 +611,20 @@ class PolygonTokenSystem:
                 self.ccxp_circulating += ccxp_reward
         
         if owner_address in self.user_activities:
-            if source_type in ["wind_planting", "tree_planting"]:
+            if self._is_tree_planting_activity(source_type):
                 self.user_activities[owner_address]["wind_planting"] += 1
             self.user_activities[owner_address]["total_actions"] += 1
         
         if owner_address in self.user_carbon_contributions:
-            self.user_carbon_contributions[owner_address] += amount
+            self.user_carbon_contributions[owner_address] += adjusted_amount
         
         return {
             "success": True,
             "credit_id": credit_id,
-            "amount": amount,
+            "base_amount": amount,
+            "amount": adjusted_amount,
+            "spacetime_multiplier": multiplier,
+            "spacetime_factors": spacetime_factors,
             "ccxp_reward": ccxp_reward,
             "source_type": source_type,
             "verification_status": credit.verification_status,
@@ -547,6 +728,87 @@ class PolygonTokenSystem:
             "attributes": nft.attributes,
         }
     
+    def _update_activity_counters(
+        self,
+        user_address: str,
+        activity_type: str,
+        metadata: Dict[str, Any] = None,
+    ) -> Dict[str, int]:
+        if user_address not in self.user_activities:
+            self.user_activities[user_address] = {
+                "wind_planting": 0,
+                "dust_delivery": 0,
+                "elderly_check": 0,
+                "total_actions": 0,
+                "extreme_weather": 0,
+                "labor_actions": 0,
+                "spring_planting_actions": 0,
+            }
+        
+        activity_mapping = {
+            "wind_planting": "wind_planting",
+            "tree_planting": "wind_planting",
+            "dust_delivery": "dust_delivery",
+            "elderly_check": "elderly_check",
+            "extreme_weather": "extreme_weather",
+        }
+        
+        if activity_type in activity_mapping:
+            counter_type = activity_mapping[activity_type]
+            self.user_activities[user_address][counter_type] += 1
+        
+        if self._is_tree_planting_activity(activity_type):
+            self.user_activities[user_address]["spring_planting_actions"] += 1
+        
+        if self._semantic_match_for_labor(activity_type, metadata):
+            self.user_activities[user_address]["labor_actions"] += 1
+        
+        self.user_activities[user_address]["total_actions"] += 1
+        
+        return self.user_activities[user_address]
+    
+    def _check_achievement_eligibility(
+        self,
+        user_address: str,
+        activity_type: str,
+        metadata: Dict[str, Any] = None,
+    ) -> List[str]:
+        eligible_achievements = []
+        seasonal_achievements = []
+        regular_achievements = []
+        
+        for ach_type, ach_info in self.ACHIEVEMENT_TYPES.items():
+            criteria = ach_info["criteria"]
+            actual_count = 0
+            
+            if criteria["type"] == "carbon_contribution":
+                actual_count = self.user_carbon_contributions.get(user_address, 0)
+            else:
+                actual_count = self.user_activities.get(user_address, {}).get(criteria["type"], 0)
+            
+            if actual_count == criteria["count"]:
+                if ach_info.get("seasonal", False):
+                    semantic_triggers = ach_info.get("semantic_triggers", [])
+                    
+                    activity_lower = activity_type.lower()
+                    for trigger in semantic_triggers:
+                        if trigger.lower() in activity_lower:
+                            seasonal_achievements.append(ach_type)
+                            break
+                    else:
+                        if metadata:
+                            desc = metadata.get("description", "")
+                            for trigger in semantic_triggers:
+                                if trigger in desc:
+                                    seasonal_achievements.append(ach_type)
+                                    break
+                else:
+                    regular_achievements.append(ach_type)
+        
+        eligible_achievements = seasonal_achievements + regular_achievements
+        
+        return eligible_achievements
+    
     def record_activity(
         self,
         user_address: str,
@@ -561,37 +823,67 @@ class PolygonTokenSystem:
                 "elderly_check": 0,
                 "total_actions": 0,
                 "extreme_weather": 0,
+                "labor_actions": 0,
+                "spring_planting_actions": 0,
             }
         
-        if activity_type in self.user_activities[user_address]:
-            self.user_activities[user_address][activity_type] += 1
-        self.user_activities[user_address]["total_actions"] += 1
+        spacetime_info = {
+            "is_changchun": self._is_changchun_location(),
+            "is_spring_reforestation": self._is_spring_reforestation_period(),
+            "is_tree_activity": self._is_tree_planting_activity(activity_type),
+            "is_labor_activity": self._semantic_match_for_labor(activity_type, metadata),
+        }
         
-        if carbon_contribution > 0 and user_address in self.user_carbon_contributions:
-            self.user_carbon_contributions[user_address] += carbon_contribution
+        multiplier, spacetime_factors = self._get_spacetime_multiplier(
+            activity_type=activity_type,
+            metadata=metadata,
+        )
+        
+        adjusted_carbon = carbon_contribution * multiplier
+        
+        activity_counters = self._update_activity_counters(
+            user_address=user_address,
+            activity_type=activity_type,
+            metadata=metadata,
+        )
+        
+        if adjusted_carbon > 0 and user_address in self.user_carbon_contributions:
+            self.user_carbon_contributions[user_address] += adjusted_carbon
+        
+        eligible_achievements = self._check_achievement_eligibility(
+            user_address=user_address,
+            activity_type=activity_type,
+            metadata=metadata,
+        )
         
         achievements_earned = []
-        for ach_type, ach_info in self.ACHIEVEMENT_TYPES.items():
-            criteria = ach_info["criteria"]
-            actual_count = 0
-            
-            if criteria["type"] == "carbon_contribution":
-                actual_count = self.user_carbon_contributions.get(user_address, 0)
-            else:
-                actual_count = self.user_activities[user_address].get(criteria["type"], 0)
-            
-            if actual_count == criteria["count"]:
-                nft_result = self.mint_achievement_nft(user_address, ach_type)
-                if nft_result.get("success"):
-                    achievements_earned.append(nft_result)
+        for ach_type in eligible_achievements:
+            nft_result = self.mint_achievement_nft(user_address, ach_type)
+            if nft_result.get("success"):
+                achievements_earned.append(nft_result)
         
         return {
             "success": True,
             "activity_type": activity_type,
-            "new_activity_count": self.user_activities[user_address].get(activity_type, 0),
-            "total_actions": self.user_activities[user_address].get("total_actions", 0),
-            "carbon_contribution_added": carbon_contribution,
+            "base_carbon_contribution": carbon_contribution,
+            "adjusted_carbon_contribution": adjusted_carbon,
+            "spacetime_multiplier": multiplier,
+            "spacetime_factors": spacetime_factors,
+            "spacetime_info": spacetime_info,
+            "activity_counters": {
+                "wind_planting": activity_counters.get("wind_planting", 0),
+                "dust_delivery": activity_counters.get("dust_delivery", 0),
+                "elderly_check": activity_counters.get("elderly_check", 0),
+                "total_actions": activity_counters.get("total_actions", 0),
+                "extreme_weather": activity_counters.get("extreme_weather", 0),
+                "labor_actions": activity_counters.get("labor_actions", 0),
+                "spring_planting_actions": activity_counters.get("spring_planting_actions", 0),
+            },
             "achievements_earned": achievements_earned,
+            "seasonal_achievements_checked": [
+                ach for ach in eligible_achievements
+                if self.ACHIEVEMENT_TYPES[ach].get("seasonal", False)
+            ],
         }
     
     def get_wallet_info(self, address: str) -> Dict[str, Any]:

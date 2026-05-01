@@ -67,7 +67,11 @@ class MetaverseEcosystem:
             community_name=community_name,
         )
         
-        self.token_system = PolygonTokenSystem(chain_name=community_name)
+        self.token_system = PolygonTokenSystem(
+            chain_name=community_name,
+            community_lat=community_lat,
+            community_lon=community_lon,
+        )
         
         self.users: Dict[str, UserProfile] = {}
         self.events: List[MetaverseEvent] = []
